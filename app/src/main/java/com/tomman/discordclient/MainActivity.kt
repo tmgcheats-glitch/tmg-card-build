@@ -2,14 +2,20 @@ package com.tomman.discordclient
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.provider.Settings
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
@@ -36,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
     private var whatsappView: WebView? = null
+    private var callPopupContainer: FrameLayout? = null
+    private var callPopupView: WebView? = null
 
     private var section = 0
     private var discordSub = 0
@@ -45,8 +53,8 @@ class MainActivity : AppCompatActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val micPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
+    private val mediaPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
             currentWebView()?.reload()
         }
 
@@ -56,11 +64,24 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         setupAudio()
-        if (!hasMic()) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        ensureMediaPermissions()
 
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
+    }
+
+    private fun ensureMediaPermissions() {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.CAMERA)
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            mediaPermissionLauncher.launch(missing.toTypedArray())
+        }
     }
 
     private fun playWelcomeAnimation() {
@@ -219,7 +240,9 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 contentJsCode = cnt
-                listOfNotNull(discordAcc1, discordAcc2, whatsappView).forEach { injectScripts(it) }
+                listOfNotNull(discordAcc1, discordAcc2, whatsappView, callPopupView).forEach {
+                    injectScripts(it)
+                }
             }
         }
     }
@@ -227,23 +250,102 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabsAndButtons() {
         findViewById<View>(R.id.navDiscord).setOnClickListener {
             section = 0
+            closeCallPopup()
             updateUiAndViews()
         }
         findViewById<View>(R.id.navWhatsApp).setOnClickListener {
             section = 1
             setupAudio()
+            ensureMediaPermissions()
             updateUiAndViews()
         }
         findViewById<Button>(R.id.btnAcc1).setOnClickListener {
             section = 0
             discordSub = 0
+            closeCallPopup()
             updateUiAndViews()
         }
         findViewById<Button>(R.id.btnAcc2).setOnClickListener {
             section = 0
             discordSub = 1
+            closeCallPopup()
             updateUiAndViews()
         }
+    }
+
+    private fun closeCallPopup() {
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        callPopupView?.let { popup ->
+            popup.stopLoading()
+            popup.removeAllViews()
+            popup.destroy()
+        }
+        callPopupContainer?.let { holder.removeView(it) }
+        callPopupView = null
+        callPopupContainer = null
+    }
+
+    private fun openCallPopup(parent: WebView, isWa: Boolean, resultMsg: Message?) {
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        closeCallPopup()
+
+        val overlay = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0B0D12"))
+        }
+
+        val popup = WebView(parent.context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            configureWebSettings(this, isWa)
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(v: WebView?, u: String?) {
+                    injectScripts(v)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    grantMediaRequest(request)
+                }
+
+                override fun onCloseWindow(window: WebView?) {
+                    closeCallPopup()
+                }
+            }
+        }
+
+        val closeBtn = Button(this).apply {
+            text = "Close Call"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#CC1F2937"))
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                topMargin = 18
+                marginEnd = 18
+            }
+            layoutParams = lp
+            setOnClickListener { closeCallPopup() }
+        }
+
+        overlay.addView(popup)
+        overlay.addView(closeBtn)
+        holder.addView(overlay)
+
+        callPopupContainer = overlay
+        callPopupView = popup
+
+        val transport = resultMsg?.obj as? WebView.WebViewTransport
+        transport?.webView = popup
+        resultMsg?.sendToTarget()
     }
 
     private fun updateUiAndViews() {
@@ -296,29 +398,69 @@ class MainActivity : AppCompatActivity() {
         return whatsappView!!
     }
 
+    private fun grantMediaRequest(request: PermissionRequest?) {
+        request ?: return
+        if (!hasMic()) {
+            ensureMediaPermissions()
+            request.deny()
+            return
+        }
+        val allowed = request.resources.filter {
+            it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+        }.toTypedArray()
+        if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebSettings(wv: WebView, isWa: Boolean) {
+        wv.setLayerType(View.LAYER_TYPE_NONE, null)
+        wv.overScrollMode = View.OVER_SCROLL_NEVER
+        wv.settings.javaScriptEnabled = true
+        wv.settings.domStorageEnabled = true
+        wv.settings.databaseEnabled = true
+        wv.settings.mediaPlaybackRequiresUserGesture = false
+        wv.settings.setSupportMultipleWindows(true)
+        wv.settings.javaScriptCanOpenWindowsAutomatically = true
+        wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
+        if (isWa) {
+            wv.settings.useWideViewPort = true
+            wv.settings.loadWithOverviewMode = true
+            wv.settings.setInitialScale(75)
+            wv.settings.userAgentString =
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        } else {
+            wv.settings.useWideViewPort = false
+            wv.settings.loadWithOverviewMode = false
+            wv.settings.userAgentString =
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(url: String, tag: String): WebView {
         val holder = findViewById<FrameLayout>(R.id.webContainer)
         val isWa = tag == "wa"
         val wv = WebView(this).apply {
             setTag(tag)
-            setLayerType(View.LAYER_TYPE_NONE, null)
-            overScrollMode = View.OVER_SCROLL_NEVER
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.databaseEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.setSupportMultipleWindows(true)
-            settings.javaScriptCanOpenWindowsAutomatically = true
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
-            settings.userAgentString = if (isWa) {
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            } else {
-                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            configureWebSettings(this, isWa)
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                    val u = request?.url ?: return false
+                    val scheme = u.scheme.orEmpty()
+                    if (scheme == "tel" || scheme == "whatsapp") {
+                        runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                        return true
+                    }
+                    return false
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     injectScripts(view)
@@ -332,54 +474,12 @@ class MainActivity : AppCompatActivity() {
                     resultMsg: Message?
                 ): Boolean {
                     val parent = view ?: return false
-                    val popup = WebView(parent.context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.userAgentString = parent.settings.userAgentString
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageFinished(v: WebView?, u: String?) {
-                                injectScripts(v)
-                            }
-                        }
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onPermissionRequest(request: PermissionRequest?) {
-                                request ?: return
-                                if (!hasMic()) {
-                                    request.deny()
-                                    return
-                                }
-                                val granted = request.resources.filter {
-                                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                                        it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                                }.toTypedArray()
-                                if (granted.isNotEmpty()) request.grant(granted) else request.deny()
-                            }
-
-                            override fun onCloseWindow(window: WebView?) {
-                                holder.removeView(window)
-                                window?.destroy()
-                            }
-                        }
-                    }
-                    holder.addView(popup)
-                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                    transport?.webView = popup
-                    resultMsg?.sendToTarget()
+                    openCallPopup(parent, isWa, resultMsg)
                     return true
                 }
 
                 override fun onPermissionRequest(request: PermissionRequest?) {
-                    request ?: return
-                    if (!hasMic()) {
-                        request.deny()
-                        return
-                    }
-                    val granted = request.resources.filter {
-                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
-                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                    }.toTypedArray()
-                    if (granted.isNotEmpty()) request.grant(granted) else request.deny()
+                    grantMediaRequest(request)
                 }
             }
             loadUrl(url)
@@ -402,6 +502,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentWebView(): WebView? = when {
+        callPopupView != null -> callPopupView
         section == 1 -> whatsappView
         discordSub == 0 -> discordAcc1
         else -> discordAcc2
@@ -419,6 +520,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        closeCallPopup()
         listOfNotNull(discordAcc1, discordAcc2, whatsappView).forEach {
             it.stopLoading()
             it.removeAllViews()
