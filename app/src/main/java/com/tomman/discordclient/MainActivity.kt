@@ -3,12 +3,12 @@ package com.tomman.discordclient
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
 import android.webkit.*
@@ -16,23 +16,24 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private val discordUrl = "https://discord.com/app"
-    private val maxTabs = 5
-    private val webViews = arrayOfNulls<WebView>(maxTabs)
+    private val tabUrls = arrayOf(
+        "https://discord.com/app",
+        "https://web.whatsapp.com"
+    )
+    private var webView: WebView? = null
     private var activeTab = 0
-    private val io = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private var jsLoaded = false
+    private var injectedJsCode = ""
+    private var contentJsCode = ""
 
-    private var injectedJsCode: String = ""
-    private var contentJsCode: String = ""
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            webViews[activeTab]?.reload()
+            webView?.reload()
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -40,7 +41,21 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        io.execute {
+        setupAudio()
+        if (!hasMic()) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+
+        loadAssetsOnce()
+        setupWebViewOnce()
+
+        findViewById<Button?>(R.id.tabDiscord)?.setOnClickListener { switchTab(0) }
+        findViewById<Button?>(R.id.tabWhatsApp)?.setOnClickListener { switchTab(1) }
+
+        setupVcButtons()
+        playWelcomeAndOpenDiscord()
+    }
+
+    private fun loadAssetsOnce() {
+        Thread {
             val inj = runCatching {
                 assets.open("tmg_loud/injected.js").bufferedReader().use { it.readText() }
             }.getOrDefault("")
@@ -50,64 +65,56 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 contentJsCode = cnt
+                jsLoaded = true
+                if (webView?.progress == 100) injectScripts(webView)
             }
-        }
-
-        setupAudio()
-        if (!hasMic()) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-
-        findViewById<View?>(R.id.tabStrip)?.visibility = View.VISIBLE
-        findViewById<View?>(R.id.vcBar)?.visibility = View.VISIBLE
-
-        setupTabButtons()
-        setupVcButtons()
-        showWelcomeAndStart()
+        }.start()
     }
 
-    private fun showWelcomeAndStart() {
-        val welcome = findViewById<View?>(R.id.welcomeOverlay)
-        val titleView = findViewById<TextView?>(R.id.welcomeTitle)
-        val subView = findViewById<TextView?>(R.id.welcomeSub)
+    private fun playWelcomeAndOpenDiscord() {
+        val overlay = findViewById<View?>(R.id.welcomeOverlay)
+        val title = findViewById<TextView?>(R.id.welcomeTitle)
+        val sub = findViewById<TextView?>(R.id.welcomeSub)
+        title?.text = "Welcome to TMG Discord"
+        sub?.text = "Developed by Rapper"
 
-        titleView?.text = "Welcome to TMG Discord"
-        subView?.text = "Developed by Rapper"
-
-        if (welcome != null) {
-            welcome.visibility = View.VISIBLE
-            welcome.alpha = 1f
+        if (overlay != null) {
+            overlay.visibility = View.VISIBLE
             val fadeIn = AlphaAnimation(0f, 1f).apply {
-                duration = 650
+                duration = 500
+                interpolator = AccelerateDecelerateInterpolator()
                 fillAfter = true
             }
-            titleView?.startAnimation(fadeIn)
+            title?.startAnimation(fadeIn)
+            sub?.startAnimation(fadeIn)
 
             mainHandler.postDelayed({
                 val fadeOut = AlphaAnimation(1f, 0f).apply {
-                    duration = 450
+                    duration = 350
+                    interpolator = AccelerateDecelerateInterpolator()
                     setAnimationListener(object : Animation.AnimationListener {
                         override fun onAnimationStart(animation: Animation?) {}
                         override fun onAnimationRepeat(animation: Animation?) {}
                         override fun onAnimationEnd(animation: Animation?) {
-                            welcome.visibility = View.GONE
+                            overlay.visibility = View.GONE
                         }
                     })
                 }
-                welcome.startAnimation(fadeOut)
-            }, 1600)
+                overlay.startAnimation(fadeOut)
+            }, 1300)
         }
-
         switchTab(0)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun getOrCreateTab(index: Int): WebView {
-        webViews[index]?.let { return it }
-
+    private fun setupWebViewOnce() {
         val holder = findViewById<FrameLayout>(R.id.webContainer)
         val wv = WebView(this).apply {
             setLayerType(View.LAYER_TYPE_NONE, null)
-            isNestedScrollingEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -118,24 +125,9 @@ class MainActivity : AppCompatActivity() {
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    val host = request?.url?.host ?: return true
-                    return !(host == "discord.com" || host.endsWith(".discord.com"))
-                }
-
-                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                    super.onPageStarted(view, url, favicon)
-                    if (injectedJsCode.isNotEmpty()) {
-                        view?.evaluateJavascript(injectedJsCode, null)
-                    }
-                }
-
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
-                    applyBlackAndWhiteDiscordCss(view)
-                    if (contentJsCode.isNotEmpty()) {
-                        view?.evaluateJavascript(contentJsCode, null)
-                    }
+                    injectScripts(view)
                 }
             }
 
@@ -148,62 +140,49 @@ class MainActivity : AppCompatActivity() {
                     if (audioOnly.isNotEmpty() && hasMic()) request.grant(audioOnly) else request.deny()
                 }
             }
-            loadUrl(discordUrl)
         }
-
-        webViews[index] = wv
         holder.addView(wv)
-        return wv
+        webView = wv
     }
 
-    private fun setupTabButtons() {
-        val ids = listOf(R.id.tab1, R.id.tab2, R.id.tab3, R.id.tab4, R.id.tab5)
-        ids.forEachIndexed { idx, id ->
-            findViewById<Button?>(id)?.setOnClickListener { switchTab(idx) }
+    private fun injectScripts(view: WebView?) {
+        if (!jsLoaded || view == null) return
+        if (injectedJsCode.isNotEmpty()) {
+            view.evaluateJavascript(
+                "if(!window.__TMG_INJ_DONE__){window.__TMG_INJ_DONE__=true;$injectedJsCode}",
+                null
+            )
+        }
+        if (contentJsCode.isNotEmpty()) {
+            view.evaluateJavascript(contentJsCode, null)
         }
     }
 
     private fun switchTab(index: Int) {
-        activeTab = index.coerceIn(0, maxTabs - 1)
-        val target = getOrCreateTab(activeTab)
-
-        for (i in 0 until maxTabs) {
-            val wv = webViews[i] ?: continue
-            if (i == activeTab) {
-                wv.visibility = View.VISIBLE
-                wv.onResume()
-                wv.resumeTimers()
-            } else {
-                wv.onPause()
-                wv.visibility = View.GONE
-            }
+        activeTab = index.coerceIn(0, 1)
+        updateTabButtonsUi()
+        webView?.apply {
+            stopLoading()
+            loadUrl(tabUrls[activeTab])
         }
-        target.requestFocus()
+    }
+
+    private fun updateTabButtonsUi() {
+        val dBtn = findViewById<Button?>(R.id.tabDiscord)
+        val wBtn = findViewById<Button?>(R.id.tabWhatsApp)
+        dBtn?.alpha = if (activeTab == 0) 1f else 0.55f
+        wBtn?.alpha = if (activeTab == 1) 1f else 0.55f
     }
 
     private fun setupVcButtons() {
         findViewById<Button?>(R.id.btnJoinAllVc)?.setOnClickListener {
             val js = "document.querySelector('[aria-label*=\"Voice\"], [aria-label*=\"Connect\"]')?.click();"
-            webViews[activeTab]?.evaluateJavascript(js, null)
+            webView?.evaluateJavascript(js, null)
         }
-
         findViewById<Button?>(R.id.btnToggleMicAll)?.setOnClickListener {
             val js = "document.querySelector('[aria-label*=\"Mute\"]')?.click();"
-            webViews[activeTab]?.evaluateJavascript(js, null)
+            webView?.evaluateJavascript(js, null)
         }
-    }
-
-    private fun applyBlackAndWhiteDiscordCss(view: WebView?) {
-        val cssJs = """
-            (function(){
-                if (document.getElementById('tomman-bw')) return;
-                const s = document.createElement('style');
-                s.id = 'tomman-bw';
-                s.textContent = 'html, body, #app-mount { filter: grayscale(100%) contrast(115%) !important; background: #000 !important; color: #fff !important; }';
-                document.head.appendChild(s);
-            })();
-        """.trimIndent()
-        view?.evaluateJavascript(cssJs, null)
     }
 
     private fun hasMic(): Boolean =
@@ -218,25 +197,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        webViews[activeTab]?.onPause()
+        webView?.onPause()
     }
 
     override fun onResume() {
         super.onResume()
-        webViews[activeTab]?.onResume()
+        webView?.onResume()
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        webViews.forEachIndexed { idx, wv ->
-            wv?.apply {
-                stopLoading()
-                removeAllViews()
-                destroy()
-            }
-            webViews[idx] = null
+        webView?.apply {
+            stopLoading()
+            removeAllViews()
+            destroy()
         }
-        io.shutdownNow()
+        webView = null
         super.onDestroy()
     }
 }
