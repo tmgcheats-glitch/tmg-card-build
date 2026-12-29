@@ -11,8 +11,8 @@ android {
         applicationId = "com.tomman.discordclient"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0-smooth"
+        versionCode = 3
+        versionName = "3.0-ultra-smooth"
     }
 
     buildTypes {
