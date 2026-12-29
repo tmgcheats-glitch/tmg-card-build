@@ -27,7 +27,7 @@
     loudMic: true,
     loudMicLevel: 1.0,
     reverbEnabled: true,
-    reverbLevel: 0.75,
+    reverbLevel: 750, // 1000x scaled
     echoEnabled: true,
     echoLevel: 0.55,
     echoDelaySec: 0.28,
@@ -54,7 +54,7 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 2.8, decay = 2.2) {
+  function createImpulseResponse(ctx, seconds = 3.2, decay = 1.9) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
@@ -62,7 +62,7 @@
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
         const env = Math.pow(1 - i / len, decay);
-        data[i] = (Math.random() * 2 - 1) * env;
+        data[i] = (Math.random() * 2 - 1) * env * 12;
       }
     }
     return impulse;
@@ -99,7 +99,7 @@
     const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
     const micVal = state.muted ? 0 : state.micGain * loudMult;
     const outVal = state.muted ? 0 : state.outputVolume;
-    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel;
+    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 1000;
     const echoVal = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     const dryVal = state.muted ? 0 : 1.0;
 
@@ -164,9 +164,9 @@
         }
 
         const convolver = ctx.createConvolver();
-        convolver.buffer = createImpulseResponse(ctx, 2.8, 2.2);
+        convolver.buffer = createImpulseResponse(ctx, 3.2, 1.9);
         const revGain = ctx.createGain();
-        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel;
+        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 1000;
 
         const echoDelay = ctx.createDelay(2.0);
         echoDelay.delayTime.value = state.echoDelaySec;
@@ -248,7 +248,7 @@
     if (cfg.loudMic !== undefined) state.loudMic = Boolean(cfg.loudMic);
     if (cfg.loudMicLevel !== undefined) state.loudMicLevel = numOr(cfg.loudMicLevel, 1, state.loudMicLevel);
     if (cfg.reverbEnabled !== undefined) state.reverbEnabled = Boolean(cfg.reverbEnabled);
-    if (cfg.reverbLevel !== undefined) state.reverbLevel = numOr(cfg.reverbLevel, 1, state.reverbLevel);
+    if (cfg.reverbLevel !== undefined) state.reverbLevel = numOr(cfg.reverbLevel, 1000, state.reverbLevel);
     if (cfg.echoEnabled !== undefined) state.echoEnabled = Boolean(cfg.echoEnabled);
     if (cfg.echoLevel !== undefined) state.echoLevel = numOr(cfg.echoLevel, 1, state.echoLevel);
     if (cfg.echoDelaySec !== undefined) state.echoDelaySec = numOr(cfg.echoDelaySec, 1.5, state.echoDelaySec);
