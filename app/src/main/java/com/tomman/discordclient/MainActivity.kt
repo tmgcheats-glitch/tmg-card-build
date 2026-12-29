@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AlphaAnimation
@@ -16,24 +17,31 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private val tabUrls = arrayOf(
-        "https://discord.com/app",
-        "https://web.whatsapp.com"
-    )
-    private var webView: WebView? = null
-    private var activeTab = 0
-    private var jsLoaded = false
+    private val keyVerifyUrl = "https://YOUR_WORKER_SUBDOMAIN.workers.dev/verify"
+
+    private var discordAcc1: WebView? = null
+    private var discordAcc2: WebView? = null
+    private var whatsappView: WebView? = null
+
+    private var section = 0 // 0 = Discord, 1 = WhatsApp
+    private var discordSub = 0 // 0 = Tab 1, 1 = Tab 2
+
     private var injectedJsCode = ""
     private var contentJsCode = ""
-
+    private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-            webView?.reload()
+            currentWebView()?.reload()
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -45,17 +53,130 @@ class MainActivity : AppCompatActivity() {
         if (!hasMic()) micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
 
         loadAssetsOnce()
-        setupWebViewOnce()
+        playWelcomeAnimation()
+        setupKeyGate()
+    }
 
-        findViewById<Button?>(R.id.tabDiscord)?.setOnClickListener { switchTab(0) }
-        findViewById<Button?>(R.id.tabWhatsApp)?.setOnClickListener { switchTab(1) }
+    private fun playWelcomeAnimation() {
+        val title = findViewById<TextView?>(R.id.welcomeTitle)
+        val sub = findViewById<TextView?>(R.id.welcomeSub)
+        val keyBox = findViewById<View?>(R.id.keyBox)
 
-        setupVcButtons()
-        playWelcomeAndOpenDiscord()
+        keyBox?.alpha = 0f
+        val fadeIn = AlphaAnimation(0f, 1f).apply {
+            duration = 550
+            interpolator = AccelerateDecelerateInterpolator()
+            fillAfter = true
+        }
+        title?.startAnimation(fadeIn)
+        sub?.startAnimation(fadeIn)
+
+        mainHandler.postDelayed({
+            keyBox?.animate()?.alpha(1f)?.setDuration(350)?.start()
+        }, 600)
+    }
+
+    private fun setupKeyGate() {
+        val prefs = getSharedPreferences("tmg_auth", MODE_PRIVATE)
+        val etKey = findViewById<EditText>(R.id.etLicenseKey)
+        val btnVerify = findViewById<Button>(R.id.btnVerifyKey)
+        val tvStatus = findViewById<TextView>(R.id.tvKeyStatus)
+
+        val savedKey = prefs.getString("key", "") ?: ""
+        if (savedKey.isNotEmpty()) {
+            etKey.setText(savedKey)
+            verifyKeyRemote(savedKey, tvStatus, btnVerify, auto = true)
+        }
+
+        btnVerify.setOnClickListener {
+            val key = etKey.text.toString().trim()
+            if (key.isEmpty()) {
+                tvStatus.text = "Enter Key first"
+                return@setOnClickListener
+            }
+            verifyKeyRemote(key, tvStatus, btnVerify, auto = false)
+        }
+    }
+
+    @SuppressLint("HardwareIds")
+    private fun verifyKeyRemote(
+        key: String,
+        tvStatus: TextView,
+        btnVerify: Button,
+        auto: Boolean
+    ) {
+        btnVerify.isEnabled = false
+        tvStatus.text = if (auto) "Checking saved key..." else "Verifying..."
+        val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+
+        io.execute {
+            var allowed = false
+            var message = "Invalid or expired key"
+
+            if (keyVerifyUrl.contains("YOUR_WORKER_SUBDOMAIN")) {
+                allowed = key == "TMG-FREE-TEST"
+                message = if (allowed) "OK" else "Use TMG-FREE-TEST or set Worker URL"
+            } else {
+                try {
+                    val conn = (URL(keyVerifyUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 6000
+                        readTimeout = 6000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json")
+                    }
+                    val payload = JSONObject().apply {
+                        put("key", key)
+                        put("deviceId", deviceId)
+                    }.toString()
+
+                    OutputStreamWriter(conn.outputStream).use { it.write(payload) }
+                    val code = conn.responseCode
+                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    val json = JSONObject(body)
+                    allowed = json.optBoolean("ok", false)
+                    message = json.optString("reason", if (allowed) "OK" else "Access denied")
+                } catch (_: Exception) {
+                    message = "Network error"
+                }
+            }
+
+            mainHandler.post {
+                btnVerify.isEnabled = true
+                if (allowed) {
+                    getSharedPreferences("tmg_auth", MODE_PRIVATE).edit().putString("key", key).apply()
+                    unlockApp()
+                } else {
+                    tvStatus.text = message
+                }
+            }
+        }
+    }
+
+    private fun unlockApp() {
+        val gate = findViewById<View>(R.id.keyGateOverlay)
+        val main = findViewById<View>(R.id.mainAppContainer)
+
+        main.visibility = View.VISIBLE
+        setupTabsAndButtons()
+        updateUiAndViews()
+
+        val fadeOut = AlphaAnimation(1f, 0f).apply {
+            duration = 300
+            setAnimationListener(object : Animation.AnimationListener {
+                override fun onAnimationStart(animation: Animation?) {}
+                override fun onAnimationRepeat(animation: Animation?) {}
+                override fun onAnimationEnd(animation: Animation?) {
+                    gate.visibility = View.GONE
+                }
+            })
+        }
+        gate.startAnimation(fadeOut)
     }
 
     private fun loadAssetsOnce() {
-        Thread {
+        io.execute {
             val inj = runCatching {
                 assets.open("tmg_loud/injected.js").bufferedReader().use { it.readText() }
             }.getOrDefault("")
@@ -65,56 +186,89 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 contentJsCode = cnt
-                jsLoaded = true
-                if (webView?.progress == 100) injectScripts(webView)
+                listOfNotNull(discordAcc1, discordAcc2, whatsappView).forEach { injectScripts(it) }
             }
-        }.start()
+        }
     }
 
-    private fun playWelcomeAndOpenDiscord() {
-        val overlay = findViewById<View?>(R.id.welcomeOverlay)
-        val title = findViewById<TextView?>(R.id.welcomeTitle)
-        val sub = findViewById<TextView?>(R.id.welcomeSub)
-        title?.text = "Welcome to TMG Discord"
-        sub?.text = "Developed by Rapper"
-
-        if (overlay != null) {
-            overlay.visibility = View.VISIBLE
-            val fadeIn = AlphaAnimation(0f, 1f).apply {
-                duration = 500
-                interpolator = AccelerateDecelerateInterpolator()
-                fillAfter = true
-            }
-            title?.startAnimation(fadeIn)
-            sub?.startAnimation(fadeIn)
-
-            mainHandler.postDelayed({
-                val fadeOut = AlphaAnimation(1f, 0f).apply {
-                    duration = 350
-                    interpolator = AccelerateDecelerateInterpolator()
-                    setAnimationListener(object : Animation.AnimationListener {
-                        override fun onAnimationStart(animation: Animation?) {}
-                        override fun onAnimationRepeat(animation: Animation?) {}
-                        override fun onAnimationEnd(animation: Animation?) {
-                            overlay.visibility = View.GONE
-                        }
-                    })
-                }
-                overlay.startAnimation(fadeOut)
-            }, 1300)
+    private fun setupTabsAndButtons() {
+        findViewById<View>(R.id.navDiscord).setOnClickListener {
+            section = 0
+            updateUiAndViews()
         }
-        switchTab(0)
+        findViewById<View>(R.id.navWhatsApp).setOnClickListener {
+            section = 1
+            updateUiAndViews()
+        }
+        findViewById<Button>(R.id.btnAcc1).setOnClickListener {
+            section = 0
+            discordSub = 0
+            updateUiAndViews()
+        }
+        findViewById<Button>(R.id.btnAcc2).setOnClickListener {
+            section = 0
+            discordSub = 1
+            updateUiAndViews()
+        }
+    }
+
+    private fun updateUiAndViews() {
+        val subBar = findViewById<View>(R.id.discordSubTabs)
+        val navDiscord = findViewById<View>(R.id.navDiscord)
+        val navWhatsApp = findViewById<View>(R.id.navWhatsApp)
+        val btnAcc1 = findViewById<Button>(R.id.btnAcc1)
+        val btnAcc2 = findViewById<Button>(R.id.btnAcc2)
+
+        if (section == 0) {
+            subBar.visibility = View.VISIBLE
+            navDiscord.setBackgroundResource(R.drawable.glass_btn_active)
+            navWhatsApp.setBackgroundResource(R.drawable.glass_btn_idle)
+
+            if (discordSub == 0) {
+                btnAcc1.setBackgroundResource(R.drawable.glass_btn_active)
+                btnAcc2.setBackgroundResource(R.drawable.glass_btn_idle)
+                ensureDiscord1().visibility = View.VISIBLE
+                discordAcc2?.visibility = View.GONE
+            } else {
+                btnAcc1.setBackgroundResource(R.drawable.glass_btn_idle)
+                btnAcc2.setBackgroundResource(R.drawable.glass_btn_active)
+                ensureDiscord2().visibility = View.VISIBLE
+                discordAcc1?.visibility = View.GONE
+            }
+            whatsappView?.visibility = View.GONE
+        } else {
+            subBar.visibility = View.GONE
+            navDiscord.setBackgroundResource(R.drawable.glass_btn_idle)
+            navWhatsApp.setBackgroundResource(R.drawable.glass_btn_active)
+
+            discordAcc1?.visibility = View.GONE
+            discordAcc2?.visibility = View.GONE
+            ensureWhatsApp().visibility = View.VISIBLE
+        }
+    }
+
+    private fun ensureDiscord1(): WebView {
+        if (discordAcc1 == null) discordAcc1 = createWebView("https://discord.com/app", "d1")
+        return discordAcc1!!
+    }
+
+    private fun ensureDiscord2(): WebView {
+        if (discordAcc2 == null) discordAcc2 = createWebView("https://discord.com/app", "d2")
+        return discordAcc2!!
+    }
+
+    private fun ensureWhatsApp(): WebView {
+        if (whatsappView == null) whatsappView = createWebView("https://web.whatsapp.com", "wa")
+        return whatsappView!!
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun setupWebViewOnce() {
+    private fun createWebView(url: String, tag: String): WebView {
         val holder = findViewById<FrameLayout>(R.id.webContainer)
         val wv = WebView(this).apply {
+            setTag(tag)
             setLayerType(View.LAYER_TYPE_NONE, null)
             overScrollMode = View.OVER_SCROLL_NEVER
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
@@ -130,7 +284,6 @@ class MainActivity : AppCompatActivity() {
                     injectScripts(view)
                 }
             }
-
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request ?: return
@@ -140,13 +293,14 @@ class MainActivity : AppCompatActivity() {
                     if (audioOnly.isNotEmpty() && hasMic()) request.grant(audioOnly) else request.deny()
                 }
             }
+            loadUrl(url)
         }
         holder.addView(wv)
-        webView = wv
+        return wv
     }
 
     private fun injectScripts(view: WebView?) {
-        if (!jsLoaded || view == null) return
+        if (view == null) return
         if (injectedJsCode.isNotEmpty()) {
             view.evaluateJavascript(
                 "if(!window.__TMG_INJ_DONE__){window.__TMG_INJ_DONE__=true;$injectedJsCode}",
@@ -158,31 +312,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun switchTab(index: Int) {
-        activeTab = index.coerceIn(0, 1)
-        updateTabButtonsUi()
-        webView?.apply {
-            stopLoading()
-            loadUrl(tabUrls[activeTab])
-        }
-    }
-
-    private fun updateTabButtonsUi() {
-        val dBtn = findViewById<Button?>(R.id.tabDiscord)
-        val wBtn = findViewById<Button?>(R.id.tabWhatsApp)
-        dBtn?.alpha = if (activeTab == 0) 1f else 0.55f
-        wBtn?.alpha = if (activeTab == 1) 1f else 0.55f
-    }
-
-    private fun setupVcButtons() {
-        findViewById<Button?>(R.id.btnJoinAllVc)?.setOnClickListener {
-            val js = "document.querySelector('[aria-label*=\"Voice\"], [aria-label*=\"Connect\"]')?.click();"
-            webView?.evaluateJavascript(js, null)
-        }
-        findViewById<Button?>(R.id.btnToggleMicAll)?.setOnClickListener {
-            val js = "document.querySelector('[aria-label*=\"Mute\"]')?.click();"
-            webView?.evaluateJavascript(js, null)
-        }
+    private fun currentWebView(): WebView? = when {
+        section == 1 -> whatsappView
+        discordSub == 0 -> discordAcc1
+        else -> discordAcc2
     }
 
     private fun hasMic(): Boolean =
@@ -195,24 +328,14 @@ class MainActivity : AppCompatActivity() {
         am.isSpeakerphoneOn = true
     }
 
-    override fun onPause() {
-        super.onPause()
-        webView?.onPause()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        webView?.onResume()
-    }
-
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        webView?.apply {
-            stopLoading()
-            removeAllViews()
-            destroy()
+        listOfNotNull(discordAcc1, discordAcc2, whatsappView).forEach {
+            it.stopLoading()
+            it.removeAllViews()
+            it.destroy()
         }
-        webView = null
+        io.shutdownNow()
         super.onDestroy()
     }
 }
