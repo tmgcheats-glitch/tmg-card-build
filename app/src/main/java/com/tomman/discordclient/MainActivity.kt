@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,11 +39,14 @@ class MainActivity : AppCompatActivity() {
     private val keyAuthSecret = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
     private val keyAuthVersion = "1.0"
 
+    // Replace with your own WebRTC signaling / room page URL (HTTPS)
+    private val roomSignalingBaseUrl = "https://example.com/tmg-room"
+
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
     private var whatsappView: WebView? = null
-    private var callPopupContainer: FrameLayout? = null
-    private var callPopupView: WebView? = null
+    private var webrtcRoomOverlay: FrameLayout? = null
+    private var webrtcRoomView: WebView? = null
 
     private var section = 0
     private var discordSub = 0
@@ -239,7 +243,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 contentJsCode = cnt
-                listOfNotNull(discordAcc1, discordAcc2, whatsappView, callPopupView).forEach {
+                listOfNotNull(discordAcc1, discordAcc2, whatsappView, webrtcRoomView).forEach {
                     injectScripts(it)
                 }
             }
@@ -249,7 +253,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabsAndButtons() {
         findViewById<View>(R.id.navDiscord).setOnClickListener {
             section = 0
-            closeCallPopup()
+            closeWebRtcRoom()
             updateUiAndViews()
         }
         findViewById<View>(R.id.navWhatsApp).setOnClickListener {
@@ -261,90 +265,15 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnAcc1).setOnClickListener {
             section = 0
             discordSub = 0
-            closeCallPopup()
+            closeWebRtcRoom()
             updateUiAndViews()
         }
         findViewById<Button>(R.id.btnAcc2).setOnClickListener {
             section = 0
             discordSub = 1
-            closeCallPopup()
+            closeWebRtcRoom()
             updateUiAndViews()
         }
-    }
-
-    private fun closeCallPopup() {
-        val holder = findViewById<FrameLayout>(R.id.webContainer)
-        callPopupView?.let { popup ->
-            popup.stopLoading()
-            popup.removeAllViews()
-            popup.destroy()
-        }
-        callPopupContainer?.let { holder.removeView(it) }
-        callPopupView = null
-        callPopupContainer = null
-    }
-
-    private fun openCallPopup(parent: WebView, isWa: Boolean, resultMsg: Message?) {
-        val holder = findViewById<FrameLayout>(R.id.webContainer)
-        closeCallPopup()
-
-        val overlay = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#0B0D12"))
-        }
-
-        val popup = WebView(parent.context).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            configureWebSettings(this, isWa)
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(v: WebView?, u: String?) {
-                    injectScripts(v)
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    grantMediaRequest(request)
-                }
-
-                override fun onCloseWindow(window: WebView?) {
-                    closeCallPopup()
-                }
-            }
-        }
-
-        val closeBtn = Button(this).apply {
-            text = "Close Call"
-            textSize = 12f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#CC1F2937"))
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                topMargin = 18
-                marginEnd = 18
-            }
-            layoutParams = lp
-            setOnClickListener { closeCallPopup() }
-        }
-
-        overlay.addView(popup)
-        overlay.addView(closeBtn)
-        holder.addView(overlay)
-
-        callPopupContainer = overlay
-        callPopupView = popup
-
-        val transport = resultMsg?.obj as? WebView.WebViewTransport
-        transport?.webView = popup
-        resultMsg?.sendToTarget()
     }
 
     private fun updateUiAndViews() {
@@ -379,7 +308,124 @@ class MainActivity : AppCompatActivity() {
             discordAcc1?.visibility = View.GONE
             discordAcc2?.visibility = View.GONE
             ensureWhatsApp().visibility = View.VISIBLE
+            ensureRoomLauncherBar()
         }
+    }
+
+    private fun ensureRoomLauncherBar() {
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        if (holder.findViewWithTag<View>("tmg_room_bar") != null) return
+
+        val bar = LinearLayout(this).apply {
+            tag = "tmg_room_bar"
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(Color.parseColor("#D9111827"))
+            setPadding(12, 8, 12, 8)
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+            }
+            layoutParams = lp
+        }
+
+        val etRoom = EditText(this).apply {
+            hint = "Room ID (e.g. tmg-1)"
+            setText("tmg-1")
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#9CA3AF"))
+            textSize = 12f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val btnJoin = Button(this).apply {
+            text = "Join Room"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#2563EB"))
+            setOnClickListener {
+                val roomId = etRoom.text.toString().trim().ifEmpty { "tmg-1" }
+                openWebRtcRoom(roomId)
+            }
+        }
+
+        bar.addView(etRoom)
+        bar.addView(btnJoin)
+        holder.addView(bar)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun openWebRtcRoom(roomId: String) {
+        setupAudio()
+        ensureMediaPermissions()
+        closeWebRtcRoom()
+
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        val overlay = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0B0D12"))
+        }
+
+        val roomView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            configureWebSettings(this, isWa = false)
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    injectScripts(view)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    grantMediaRequest(request)
+                }
+            }
+            val encodedRoom = Uri.encode(roomId)
+            loadUrl("$roomSignalingBaseUrl?room=$encodedRoom")
+        }
+
+        val btnLeave = Button(this).apply {
+            text = "Leave Room"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#DC2626"))
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                topMargin = 16
+                marginEnd = 16
+            }
+            layoutParams = lp
+            setOnClickListener { closeWebRtcRoom() }
+        }
+
+        overlay.addView(roomView)
+        overlay.addView(btnLeave)
+        holder.addView(overlay)
+
+        webrtcRoomOverlay = overlay
+        webrtcRoomView = roomView
+    }
+
+    private fun closeWebRtcRoom() {
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        webrtcRoomView?.let { wv ->
+            wv.stopLoading()
+            wv.removeAllViews()
+            wv.destroy()
+        }
+        webrtcRoomOverlay?.let { holder.removeView(it) }
+        webrtcRoomView = null
+        webrtcRoomOverlay = null
     }
 
     private fun ensureDiscord1(): WebView {
@@ -413,6 +459,8 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebSettings(wv: WebView, isWa: Boolean) {
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         wv.settings.javaScriptEnabled = true
@@ -428,7 +476,7 @@ class MainActivity : AppCompatActivity() {
             wv.settings.loadWithOverviewMode = true
             wv.setInitialScale(75)
             wv.settings.userAgentString =
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         } else {
             wv.settings.useWideViewPort = false
             wv.settings.loadWithOverviewMode = false
@@ -473,9 +521,7 @@ class MainActivity : AppCompatActivity() {
                     isUserGesture: Boolean,
                     resultMsg: Message?
                 ): Boolean {
-                    val parent = view ?: return false
-                    openCallPopup(parent, isWa, resultMsg)
-                    return true
+                    return false
                 }
 
                 override fun onPermissionRequest(request: PermissionRequest?) {
@@ -502,7 +548,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun currentWebView(): WebView? = when {
-        callPopupView != null -> callPopupView
+        webrtcRoomView != null -> webrtcRoomView
         section == 1 -> whatsappView
         discordSub == 0 -> discordAcc1
         else -> discordAcc2
@@ -520,7 +566,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        closeCallPopup()
+        closeWebRtcRoom()
         listOfNotNull(discordAcc1, discordAcc2, whatsappView).forEach {
             it.stopLoading()
             it.removeAllViews()
