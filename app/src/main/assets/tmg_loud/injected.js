@@ -1,236 +1,236 @@
 (() => {
   if (window.__TMG_AUDIO_ENGINE__) return;
 
+  const PRESETS = {
+    normal: { highpass: 85, lowpass: 18000 },
+    deep:   { highpass: 65, lowpass: 2400 },
+    chip:   { highpass: 220, lowpass: 9500 },
+    robot:  { highpass: 140, lowpass: 4200 }
+  };
+
   const state = {
-    micGain: 2.0,
-    outputGain: 1.5,
-    compressorEnabled: true,
-    noiseGateEnabled: true,
+    outputVolume: 200000,
+    micGain: 1000000,
+    loudMic: true,
+    reverbEnabled: true,
+    reverbMix: 0.42,
+    voiceChanger: "normal",
     muted: false,
     contexts: [],
-    gainNodes: [],
-    compressorNodes: [],
-    outputGainNodes: [],
+    micGainNodes: [],
+    outGainNodes: [],
+    reverbWetNodes: [],
+    reverbDryNodes: [],
+    hpNodes: [],
+    lpNodes: [],
     mediaElements: new WeakSet()
   };
 
   window.__TMG_AUDIO_ENGINE__ = state;
 
-  function clamp(num, min, max, fallback) {
-    const n = Number(num);
-    if (!Number.isFinite(n)) return fallback;
-    return Math.min(max, Math.max(min, n));
+  function numOr(val, max, fallback) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0) return fallback;
+    return Math.min(max, n);
   }
 
-  function createCompressor(ctx) {
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -18;
-    comp.knee.value = 18;
-    comp.ratio.value = 8;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.18;
-    return comp;
-  }
-
-  function createLimiter(ctx) {
-    const lim = ctx.createDynamicsCompressor();
-    lim.threshold.value = -1.5;
-    lim.knee.value = 0;
-    lim.ratio.value = 20;
-    lim.attack.value = 0.001;
-    lim.release.value = 0.08;
-    return lim;
+  function createImpulseResponse(ctx, seconds = 2.2, decay = 2.6) {
+    const rate = ctx.sampleRate || 48000;
+    const len = Math.floor(rate * seconds);
+    const impulse = ctx.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, decay);
+        const preDelay = i < rate * 0.035 ? 0.15 : 1.0;
+        data[i] = (Math.random() * 2 - 1) * env * preDelay;
+      }
+    }
+    return impulse;
   }
 
   function attachAudioElementBoost(el) {
     if (!el || state.mediaElements.has(el)) return;
     if (!(el instanceof HTMLMediaElement)) return;
-
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
 
       const ctx = new AudioCtx();
-      const source = ctx.createMediaElementSource(el);
+      const src = ctx.createMediaElementSource(el);
       const outGain = ctx.createGain();
-      const limiter = createLimiter(ctx);
 
-      outGain.gain.value = state.muted ? 0 : state.outputGain;
-
-      source.connect(outGain);
-      outGain.connect(limiter);
-      limiter.connect(ctx.destination);
+      outGain.gain.value = state.muted ? 0 : state.outputVolume;
+      src.connect(outGain);
+      outGain.connect(ctx.destination);
 
       state.mediaElements.add(el);
       state.contexts.push(ctx);
-      state.outputGainNodes.push(outGain);
+      state.outGainNodes.push(outGain);
 
       const resume = () => {
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
-        }
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
       };
       el.addEventListener("play", resume, { passive: true });
       el.addEventListener("playing", resume, { passive: true });
-    } catch (_err) {}
+    } catch (_e) {}
   }
 
   function scanMediaElements(root = document) {
     try {
-      const items = root.querySelectorAll("audio, video");
-      items.forEach((item) => attachAudioElementBoost(item));
-    } catch (_err) {}
+      root.querySelectorAll("audio, video").forEach((el) => attachAudioElementBoost(el));
+    } catch (_e) {}
   }
 
-  function applyAllSettings() {
-    const effectiveMic = state.muted ? 0 : state.micGain;
-    const effectiveOut = state.muted ? 0 : state.outputGain;
+  function applySettings() {
+    const preset = PRESETS[state.voiceChanger] || PRESETS.normal;
+    const micVal = state.muted ? 0 : state.micGain;
+    const outVal = state.muted ? 0 : state.outputVolume;
+    const wetVal = state.muted || !state.reverbEnabled ? 0 : state.reverbMix;
+    const dryVal = state.muted ? 0 : 1.0;
 
-    state.gainNodes.forEach((node) => {
-      try {
-        node.gain.setTargetAtTime(effectiveMic, node.context.currentTime, 0.02);
-      } catch (_e) {}
+    state.micGainNodes.forEach((n) => {
+      try { n.gain.value = micVal; } catch (_e) {}
     });
-
-    state.compressorNodes.forEach((comp) => {
-      try {
-        if (state.compressorEnabled) {
-          comp.threshold.setTargetAtTime(-18, comp.context.currentTime, 0.02);
-          comp.ratio.setTargetAtTime(8, comp.context.currentTime, 0.02);
-        } else {
-          comp.threshold.setTargetAtTime(0, comp.context.currentTime, 0.02);
-          comp.ratio.setTargetAtTime(1, comp.context.currentTime, 0.02);
-        }
-      } catch (_e) {}
+    state.outGainNodes.forEach((n) => {
+      try { n.gain.value = outVal; } catch (_e) {}
     });
-
-    state.outputGainNodes.forEach((outNode) => {
-      try {
-        outNode.gain.setTargetAtTime(effectiveOut, outNode.context.currentTime, 0.02);
-      } catch (_e) {}
+    state.reverbWetNodes.forEach((n) => {
+      try { n.gain.value = wetVal; } catch (_e) {}
+    });
+    state.reverbDryNodes.forEach((n) => {
+      try { n.gain.value = dryVal; } catch (_e) {}
+    });
+    state.hpNodes.forEach((n) => {
+      try { n.frequency.value = preset.highpass; } catch (_e) {}
+    });
+    state.lpNodes.forEach((n) => {
+      try { n.frequency.value = preset.lowpass; } catch (_e) {}
     });
   }
 
   function wrapGetUserMedia() {
-    const mediaDevices = navigator.mediaDevices;
-    if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") return;
+    const md = navigator.mediaDevices;
+    if (!md || typeof md.getUserMedia !== "function") return;
+    const orig = md.getUserMedia.bind(md);
 
-    const origGetUserMedia = mediaDevices.getUserMedia.bind(mediaDevices);
-
-    mediaDevices.getUserMedia = async (constraints) => {
-      const normalized = constraints ? { ...constraints } : { audio: true };
-
-      if (normalized.audio) {
-        if (normalized.audio === true) {
-          normalized.audio = {
-            echoCancellation: true,
-            noiseSuppression: state.noiseGateEnabled,
-            autoGainControl: false,
-            channelCount: 1
-          };
-        } else if (typeof normalized.audio === "object") {
-          normalized.audio = {
-            ...normalized.audio,
-            noiseSuppression: state.noiseGateEnabled,
-            autoGainControl: false
-          };
-        }
+    md.getUserMedia = async (constraints) => {
+      const cfg = constraints ? { ...constraints } : { audio: true };
+      if (cfg.audio) {
+        cfg.audio = typeof cfg.audio === "object"
+          ? { ...cfg.audio, echoCancellation: true, noiseSuppression: !state.loudMic, autoGainControl: false }
+          : { echoCancellation: true, noiseSuppression: !state.loudMic, autoGainControl: false, channelCount: 1 };
       }
 
-      const rawStream = await origGetUserMedia(normalized);
-      const audioTracks = rawStream.getAudioTracks();
-      if (!audioTracks.length) return rawStream;
+      const raw = await orig(cfg);
+      if (!raw.getAudioTracks().length) return raw;
 
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return rawStream;
+        if (!AudioCtx) return raw;
 
         const ctx = new AudioCtx();
-        const source = ctx.createMediaStreamSource(rawStream);
+        const src = ctx.createMediaStreamSource(raw);
 
-        const highPass = ctx.createBiquadFilter();
-        highPass.type = "highpass";
-        highPass.frequency.value = 85;
+        const hp = ctx.createBiquadFilter();
+        hp.type = "highpass";
+        hp.frequency.value = (PRESETS[state.voiceChanger] || PRESETS.normal).highpass;
 
-        const gainNode = ctx.createGain();
-        gainNode.gain.value = state.muted ? 0 : state.micGain;
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = (PRESETS[state.voiceChanger] || PRESETS.normal).lowpass;
 
-        const compressor = createCompressor(ctx);
-        const limiter = createLimiter(ctx);
-        const destination = ctx.createMediaStreamDestination();
+        const micGain = ctx.createGain();
+        micGain.gain.value = state.muted ? 0 : state.micGain;
 
-        source.connect(highPass);
-        highPass.connect(gainNode);
-        gainNode.connect(compressor);
-        compressor.connect(limiter);
-        limiter.connect(destination);
+        const dryGain = ctx.createGain();
+        const wetGain = ctx.createGain();
+        const convolver = ctx.createConvolver();
+        convolver.buffer = createImpulseResponse(ctx, 2.2, 2.6);
+
+        const echoDelay = ctx.createDelay(1.0);
+        echoDelay.delayTime.value = 0.24;
+        const echoFeedback = ctx.createGain();
+        echoFeedback.gain.value = 0.28;
+
+        dryGain.gain.value = state.muted ? 0 : 1.0;
+        wetGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbMix;
+
+        const dst = ctx.createMediaStreamDestination();
+
+        src.connect(hp);
+        hp.connect(lp);
+        lp.connect(micGain);
+
+        micGain.connect(dryGain);
+        dryGain.connect(dst);
+
+        micGain.connect(convolver);
+        convolver.connect(wetGain);
+        micGain.connect(echoDelay);
+        echoDelay.connect(echoFeedback);
+        echoFeedback.connect(echoDelay);
+        echoDelay.connect(wetGain);
+        wetGain.connect(dst);
 
         state.contexts.push(ctx);
-        state.gainNodes.push(gainNode);
-        state.compressorNodes.push(compressor);
+        state.micGainNodes.push(micGain);
+        state.reverbDryNodes.push(dryGain);
+        state.reverbWetNodes.push(wetGain);
+        state.hpNodes.push(hp);
+        state.lpNodes.push(lp);
 
-        if (ctx.state === "suspended") {
-          ctx.resume().catch(() => {});
-        }
+        if (ctx.state === "suspended") ctx.resume().catch(() => {});
 
-        const boostedTracks = destination.stream.getAudioTracks();
-        const videoTracks = rawStream.getVideoTracks();
-        const combined = new MediaStream([...boostedTracks, ...videoTracks]);
-
-        const origStop = rawStream.getTracks.bind(rawStream);
-        combined.getTracks = () => [...boostedTracks, ...videoTracks];
-        combined.getAudioTracks = () => boostedTracks;
-        combined.getVideoTracks = () => videoTracks;
+        const tracks = dst.stream.getAudioTracks();
+        const vTracks = raw.getVideoTracks();
+        const out = new MediaStream([...tracks, ...vTracks]);
+        out.getTracks = () => [...tracks, ...vTracks];
+        out.getAudioTracks = () => tracks;
+        out.getVideoTracks = () => vTracks;
 
         window.addEventListener("beforeunload", () => {
-          origStop().forEach((t) => {
-            try { t.stop(); } catch (_e) {}
-          });
+          raw.getTracks().forEach((t) => { try { t.stop(); } catch (_e) {} });
           ctx.close().catch(() => {});
         }, { once: true });
 
-        return combined;
-      } catch (_err) {
-        return rawStream;
+        return out;
+      } catch (_e) {
+        return raw;
       }
     };
   }
 
-  function observeDomForMedia() {
+  function observeDom() {
     if (!document.body) return;
-    const observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        for (const node of m.addedNodes) {
-          if (!(node instanceof Element)) continue;
-          if (node.matches("audio, video")) {
-            attachAudioElementBoost(node);
-          } else if (node.querySelector) {
-            scanMediaElements(node);
-          }
+    const obs = new MutationObserver((muts) => {
+      for (const m of muts) {
+        for (const n of m.addedNodes) {
+          if (!(n instanceof Element)) continue;
+          if (n.matches("audio, video")) attachAudioElementBoost(n);
+          else if (n.querySelector) scanMediaElements(n);
         }
       }
     });
-    observer.observe(document.body, { childList: true, subtree: true });
+    obs.observe(document.body, { childList: true, subtree: true });
   }
 
   window.__TMG_SET_AUDIO__ = (cfg = {}) => {
-    if (cfg.micGain !== undefined) state.micGain = clamp(cfg.micGain, 0.2, 5.0, state.micGain);
-    if (cfg.outputGain !== undefined) state.outputGain = clamp(cfg.outputGain, 0.2, 4.0, state.outputGain);
-    if (cfg.compressorEnabled !== undefined) state.compressorEnabled = Boolean(cfg.compressorEnabled);
-    if (cfg.noiseGateEnabled !== undefined) state.noiseGateEnabled = Boolean(cfg.noiseGateEnabled);
+    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 200000, state.outputVolume);
+    if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 1000000, state.micGain);
+    if (cfg.loudMic !== undefined) state.loudMic = Boolean(cfg.loudMic);
+    if (cfg.reverbEnabled !== undefined) state.reverbEnabled = Boolean(cfg.reverbEnabled);
+    if (cfg.reverbMix !== undefined) state.reverbMix = numOr(cfg.reverbMix, 1, state.reverbMix);
+    if (cfg.voiceChanger !== undefined && PRESETS[cfg.voiceChanger]) state.voiceChanger = cfg.voiceChanger;
     if (cfg.muted !== undefined) state.muted = Boolean(cfg.muted);
-    applyAllSettings();
+    applySettings();
   };
 
   wrapGetUserMedia();
-
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => {
-      scanMediaElements(document);
-      observeDomForMedia();
-    }, { once: true });
+    document.addEventListener("DOMContentLoaded", () => { scanMediaElements(); observeDom(); }, { once: true });
   } else {
-    scanMediaElements(document);
-    observeDomForMedia();
+    scanMediaElements();
+    observeDom();
   }
 })();
