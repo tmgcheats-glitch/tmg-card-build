@@ -40,10 +40,6 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        findViewById<View?>(R.id.keyInput)?.visibility = View.GONE
-        findViewById<View?>(R.id.btnVerifyKey)?.visibility = View.GONE
-        findViewById<View?>(R.id.btnOwnerPanel)?.visibility = View.GONE
-
         io.execute {
             val inj = runCatching {
                 assets.open("tmg_loud/injected.js").bufferedReader().use { it.readText() }
