@@ -2,12 +2,14 @@
   if (window.__TMG_PANEL_LOADED__) return;
   window.__TMG_PANEL_LOADED__ = true;
 
-  const STORAGE_KEY = "tmg_audio_panel_prefs_v1";
+  const STORAGE_KEY = "tmg_audio_panel_v3";
   const defaults = {
-    micGain: 2.0,
-    outputGain: 1.5,
-    compressorEnabled: true,
-    noiseGateEnabled: true,
+    outputVolume: 200000,
+    micGain: 1000000,
+    loudMic: true,
+    reverbEnabled: true,
+    reverbMix: 0.42,
+    voiceChanger: "normal",
     muted: false,
     minimized: true
   };
@@ -15,17 +17,14 @@
   function loadPrefs() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { ...defaults };
-      return { ...defaults, ...JSON.parse(raw) };
+      return raw ? { ...defaults, ...JSON.parse(raw) } : { ...defaults };
     } catch (_e) {
       return { ...defaults };
     }
   }
 
-  function savePrefs(prefs) {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
-    } catch (_e) {}
+  function savePrefs(p) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(p)); } catch (_e) {}
   }
 
   const prefs = loadPrefs();
@@ -33,10 +32,12 @@
   function syncEngine() {
     if (typeof window.__TMG_SET_AUDIO__ === "function") {
       window.__TMG_SET_AUDIO__({
+        outputVolume: prefs.outputVolume,
         micGain: prefs.micGain,
-        outputGain: prefs.outputGain,
-        compressorEnabled: prefs.compressorEnabled,
-        noiseGateEnabled: prefs.noiseGateEnabled,
+        loudMic: prefs.loudMic,
+        reverbEnabled: prefs.reverbEnabled,
+        reverbMix: prefs.reverbMix,
+        voiceChanger: prefs.voiceChanger,
         muted: prefs.muted
       });
     }
@@ -45,9 +46,7 @@
 
   function buildUi() {
     if (!document.body) return;
-
-    const existing = document.getElementById("tmg-audio-root");
-    if (existing) existing.remove();
+    document.getElementById("tmg-audio-root")?.remove();
 
     const root = document.createElement("div");
     root.id = "tmg-audio-root";
@@ -58,65 +57,60 @@
           right: 12px;
           bottom: 84px;
           z-index: 2147483647;
-          font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+          font-family: system-ui, -apple-system, sans-serif;
           color: #f4f6fb;
           user-select: none;
         }
         #tmg-fab {
-          width: 46px;
-          height: 46px;
+          width: 48px;
+          height: 48px;
           border-radius: 999px;
-          border: 1px solid rgba(255,255,255,0.28);
-          background: rgba(20, 24, 34, 0.85);
-          backdrop-filter: blur(10px);
+          border: 1px solid rgba(255,255,255,0.3);
+          background: rgba(20, 24, 34, 0.88);
           color: #fff;
           font-size: 12px;
           font-weight: 700;
-          letter-spacing: 0.5px;
           box-shadow: 0 8px 24px rgba(0,0,0,0.45);
           cursor: pointer;
         }
         #tmg-card {
-          width: 248px;
+          width: 262px;
           padding: 12px;
           border-radius: 16px;
           border: 1px solid rgba(255,255,255,0.22);
-          background: rgba(15, 18, 27, 0.92);
-          backdrop-filter: blur(14px);
+          background: rgba(15, 18, 27, 0.94);
           box-shadow: 0 12px 32px rgba(0,0,0,0.55);
           display: none;
         }
         #tmg-card.open { display: block; }
-        .tmg-head {
+        .tmg-top {
           display: flex;
-          align-items: center;
-          justify-content: space-between;
-          margin-bottom: 10px;
-          font-size: 13px;
-          font-weight: 700;
+          justify-content: flex-end;
+          margin-bottom: 6px;
         }
-        .tmg-row {
+        .tmg-close {
+          border: none;
+          background: transparent;
+          color: #94a3b8;
+          font-size: 16px;
+          cursor: pointer;
+        }
+        .tmg-slider {
           margin-bottom: 10px;
           font-size: 12px;
         }
-        .tmg-row label {
-          display: flex;
-          justify-content: space-between;
-          margin-bottom: 4px;
-          color: #cbd5e1;
-        }
-        .tmg-row input[type="range"] {
+        .tmg-slider input[type="range"] {
           width: 100%;
           accent-color: #60a5fa;
         }
-        .tmg-toggles {
+        .tmg-grid {
           display: grid;
           grid-template-columns: 1fr 1fr;
           gap: 6px;
-          margin-bottom: 8px;
+          margin-bottom: 6px;
         }
         .tmg-btn {
-          padding: 7px 8px;
+          padding: 7px 6px;
           border-radius: 10px;
           border: 1px solid rgba(255,255,255,0.18);
           background: rgba(255,255,255,0.08);
@@ -126,41 +120,43 @@
           cursor: pointer;
         }
         .tmg-btn.active {
-          background: rgba(59, 130, 246, 0.35);
-          border-color: rgba(147, 197, 253, 0.7);
+          background: rgba(59, 130, 246, 0.38);
+          border-color: rgba(147, 197, 253, 0.75);
         }
         .tmg-btn.danger.active {
-          background: rgba(239, 68, 68, 0.38);
-          border-color: rgba(252, 165, 165, 0.75);
-        }
-        .tmg-mini-close {
-          border: none;
-          background: transparent;
-          color: #94a3b8;
-          font-size: 15px;
-          cursor: pointer;
+          background: rgba(239, 68, 68, 0.42);
+          border-color: rgba(252, 165, 165, 0.8);
         }
       </style>
-      <button id="tmg-fab" type="button" title="TMG Audio">MIC</button>
+      <button id="tmg-fab" type="button">MIC</button>
       <div id="tmg-card">
-        <div class="tmg-head">
-          <span>TMG Audio Boost</span>
-          <button id="tmg-close" class="tmg-mini-close" type="button">✕</button>
+        <div class="tmg-top">
+          <button id="tmg-close" class="tmg-close" type="button">✕</button>
         </div>
-        <div class="tmg-row">
-          <label><span>Mic Gain</span><span id="tmg-mic-val"></span></label>
-          <input id="tmg-mic-range" type="range" min="0.5" max="4.0" step="0.1" />
+        <div class="tmg-slider">
+          <div>Output Volume</div>
+          <input id="tmg-out-range" type="range" min="0" max="200000" step="1000" />
         </div>
-        <div class="tmg-row">
-          <label><span>Output Gain</span><span id="tmg-out-val"></span></label>
-          <input id="tmg-out-range" type="range" min="0.5" max="3.0" step="0.1" />
+        <div class="tmg-slider">
+          <div>Gain</div>
+          <input id="tmg-gain-range" type="range" min="0" max="1000000" step="1000" />
         </div>
-        <div class="tmg-toggles">
-          <button id="tmg-comp" class="tmg-btn" type="button">Compressor</button>
-          <button id="tmg-gate" class="tmg-btn" type="button">Noise Suppr.</button>
+        <div class="tmg-slider">
+          <div>Reverb / Echo</div>
+          <input id="tmg-rev-range" type="range" min="0" max="1" step="0.02" />
         </div>
-        <div class="tmg-toggles">
-          <button id="tmg-mute" class="tmg-btn danger" type="button">Mute All</button>
+        <div class="tmg-grid">
+          <button id="tmg-loud" class="tmg-btn" type="button">Loud Mic</button>
+          <button id="tmg-rev-toggle" class="tmg-btn" type="button">Reverb</button>
+        </div>
+        <div class="tmg-grid">
+          <button class="tmg-btn tmg-vc" data-vc="normal" type="button">Normal</button>
+          <button class="tmg-btn tmg-vc" data-vc="deep" type="button">Deep</button>
+          <button class="tmg-btn tmg-vc" data-vc="chip" type="button">Chipmunk</button>
+          <button class="tmg-btn tmg-vc" data-vc="robot" type="button">Robot</button>
+        </div>
+        <div class="tmg-grid">
+          <button id="tmg-mute" class="tmg-btn danger" type="button">Mute</button>
           <button id="tmg-reset" class="tmg-btn" type="button">Reset</button>
         </div>
       </div>
@@ -171,25 +167,24 @@
     const fab = root.querySelector("#tmg-fab");
     const card = root.querySelector("#tmg-card");
     const closeBtn = root.querySelector("#tmg-close");
-    const micRange = root.querySelector("#tmg-mic-range");
     const outRange = root.querySelector("#tmg-out-range");
-    const micVal = root.querySelector("#tmg-mic-val");
-    const outVal = root.querySelector("#tmg-out-val");
-    const compBtn = root.querySelector("#tmg-comp");
-    const gateBtn = root.querySelector("#tmg-gate");
+    const gainRange = root.querySelector("#tmg-gain-range");
+    const revRange = root.querySelector("#tmg-rev-range");
+    const loudBtn = root.querySelector("#tmg-loud");
+    const revBtn = root.querySelector("#tmg-rev-toggle");
     const muteBtn = root.querySelector("#tmg-mute");
     const resetBtn = root.querySelector("#tmg-reset");
+    const vcBtns = [...root.querySelectorAll(".tmg-vc")];
 
     function render() {
-      micRange.value = String(prefs.micGain);
-      outRange.value = String(prefs.outputGain);
-      micVal.textContent = `${prefs.micGain.toFixed(1)}x`;
-      outVal.textContent = `${prefs.outputGain.toFixed(1)}x`;
+      outRange.value = String(prefs.outputVolume);
+      gainRange.value = String(prefs.micGain);
+      revRange.value = String(prefs.reverbMix);
 
-      compBtn.classList.toggle("active", prefs.compressorEnabled);
-      gateBtn.classList.toggle("active", prefs.noiseGateEnabled);
+      loudBtn.classList.toggle("active", prefs.loudMic);
+      revBtn.classList.toggle("active", prefs.reverbEnabled);
       muteBtn.classList.toggle("active", prefs.muted);
-      muteBtn.textContent = prefs.muted ? "Unmute" : "Mute All";
+      vcBtns.forEach((b) => b.classList.toggle("active", b.dataset.vc === prefs.voiceChanger));
 
       if (prefs.minimized) {
         card.classList.remove("open");
@@ -200,48 +195,25 @@
       }
     }
 
-    fab.addEventListener("click", () => {
-      prefs.minimized = false;
-      render();
-      savePrefs(prefs);
+    fab.addEventListener("click", () => { prefs.minimized = false; render(); savePrefs(prefs); });
+    closeBtn.addEventListener("click", () => { prefs.minimized = true; render(); savePrefs(prefs); });
+
+    outRange.addEventListener("input", () => { prefs.outputVolume = Number(outRange.value); syncEngine(); });
+    gainRange.addEventListener("input", () => { prefs.micGain = Number(gainRange.value); syncEngine(); });
+    revRange.addEventListener("input", () => { prefs.reverbMix = Number(revRange.value); syncEngine(); });
+
+    loudBtn.addEventListener("click", () => { prefs.loudMic = !prefs.loudMic; render(); syncEngine(); });
+    revBtn.addEventListener("click", () => { prefs.reverbEnabled = !prefs.reverbEnabled; render(); syncEngine(); });
+
+    vcBtns.forEach((b) => {
+      b.addEventListener("click", () => {
+        prefs.voiceChanger = b.dataset.vc || "normal";
+        render();
+        syncEngine();
+      });
     });
 
-    closeBtn.addEventListener("click", () => {
-      prefs.minimized = true;
-      render();
-      savePrefs(prefs);
-    });
-
-    micRange.addEventListener("input", () => {
-      prefs.micGain = Number(micRange.value);
-      render();
-      syncEngine();
-    });
-
-    outRange.addEventListener("input", () => {
-      prefs.outputGain = Number(outRange.value);
-      render();
-      syncEngine();
-    });
-
-    compBtn.addEventListener("click", () => {
-      prefs.compressorEnabled = !prefs.compressorEnabled;
-      render();
-      syncEngine();
-    });
-
-    gateBtn.addEventListener("click", () => {
-      prefs.noiseGateEnabled = !prefs.noiseGateEnabled;
-      render();
-      syncEngine();
-    });
-
-    muteBtn.addEventListener("click", () => {
-      prefs.muted = !prefs.muted;
-      render();
-      syncEngine();
-    });
-
+    muteBtn.addEventListener("click", () => { prefs.muted = !prefs.muted; render(); syncEngine(); });
     resetBtn.addEventListener("click", () => {
       Object.assign(prefs, defaults, { minimized: false });
       render();
@@ -251,15 +223,6 @@
     render();
     syncEngine();
   }
-
-  window.setTmgMicGain = (value) => {
-    prefs.micGain = Number(value) || defaults.micGain;
-    syncEngine();
-    const micRange = document.getElementById("tmg-mic-range");
-    const micVal = document.getElementById("tmg-mic-val");
-    if (micRange) micRange.value = String(prefs.micGain);
-    if (micVal) micVal.textContent = `${prefs.micGain.toFixed(1)}x`;
-  };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", buildUi, { once: true });
