@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.provider.Settings
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -309,6 +310,7 @@ class MainActivity : AppCompatActivity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.setSupportMultipleWindows(true)
             settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             settings.cacheMode = WebSettings.LOAD_DEFAULT
             settings.userAgentString = if (isWa) {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -323,6 +325,50 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val parent = view ?: return false
+                    val popup = WebView(parent.context).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.userAgentString = parent.settings.userAgentString
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(v: WebView?, u: String?) {
+                                injectScripts(v)
+                            }
+                        }
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onPermissionRequest(request: PermissionRequest?) {
+                                request ?: return
+                                if (!hasMic()) {
+                                    request.deny()
+                                    return
+                                }
+                                val granted = request.resources.filter {
+                                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                                        it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                                }.toTypedArray()
+                                if (granted.isNotEmpty()) request.grant(granted) else request.deny()
+                            }
+
+                            override fun onCloseWindow(window: WebView?) {
+                                holder.removeView(window)
+                                window?.destroy()
+                            }
+                        }
+                    }
+                    holder.addView(popup)
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                    transport?.webView = popup
+                    resultMsg?.sendToTarget()
+                    return true
+                }
+
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request ?: return
                     if (!hasMic()) {
