@@ -2,68 +2,123 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#000000">
+    android:background="#0B0C10">
 
     <LinearLayout
+        android:id="@+id/mainAppContainer"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical">
+        android:orientation="vertical"
+        android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/tabStrip"
+            android:id="@+id/discordSubTabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#111114"
+            android:layout_margin="10dp"
+            android:background="@drawable/glass_pill"
             android:orientation="horizontal"
-            android:padding="6dp">
+            android:padding="4dp">
 
             <Button
-                android:id="@+id/tabDiscord"
+                android:id="@+id/btnAcc1"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:text="Discord" />
+                android:background="@drawable/glass_btn_active"
+                android:text="Tab 1"
+                android:textAllCaps="false"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
 
             <Button
-                android:id="@+id/tabWhatsApp"
+                android:id="@+id/btnAcc2"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
-                android:text="WhatsApp" />
+                android:background="@drawable/glass_btn_idle"
+                android:text="Tab 2"
+                android:textAllCaps="false"
+                android:textColor="#D8DCE6"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <FrameLayout
             android:id="@+id/webContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="#0B0C10" />
 
         <LinearLayout
-            android:id="@+id/vcBar"
+            android:id="@+id/bottomBar"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="#111114"
+            android:layout_margin="10dp"
+            android:background="@drawable/glass_bar"
             android:orientation="horizontal"
-            android:padding="6dp">
+            android:padding="8dp">
 
-            <Button
-                android:id="@+id/btnJoinAllVc"
+            <LinearLayout
+                android:id="@+id/navDiscord"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:text="Join VC" />
+                android:background="@drawable/glass_btn_active"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnToggleMicAll"
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="Discord"
+                    android:src="@drawable/ic_discord" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="Discord"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/navWhatsApp"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:text="Mute / Unmute" />
+                android:background="@drawable/glass_btn_idle"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="WhatsApp"
+                    android:src="@drawable/ic_whatsapp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="WhatsApp"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 
     <FrameLayout
-        android:id="@+id/welcomeOverlay"
+        android:id="@+id/keyGateOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#000000"
@@ -71,7 +126,7 @@
         android:focusable="true">
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
@@ -84,18 +139,60 @@
                 android:layout_height="wrap_content"
                 android:text="Welcome to TMG Discord"
                 android:textColor="#FFFFFF"
-                android:textSize="30sp"
+                android:textSize="28sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/welcomeSub"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:letterSpacing="0.18"
+                android:layout_marginTop="6dp"
+                android:letterSpacing="0.2"
                 android:text="Developed by Rapper"
                 android:textColor="#B8FFFFFF"
                 android:textSize="12sp" />
+
+            <LinearLayout
+                android:id="@+id/keyBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="28dp"
+                android:background="@drawable/glass_pill"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <EditText
+                    android:id="@+id/etLicenseKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:background="@drawable/glass_btn_idle"
+                    android:hint="Enter Key"
+                    android:inputType="textCapCharacters"
+                    android:paddingHorizontal="14dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#88FFFFFF"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnVerifyKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/glass_btn_active"
+                    android:text="Login with Key"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvKeyStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center"
+                    android:textColor="#FF7B86"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
     </FrameLayout>
 </FrameLayout>
