@@ -236,12 +236,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupVcButtons() {
         findViewById<Button>(R.id.btnJoinAllVc).setOnClickListener {
-            val js = "document.querySelector('[aria-label*="Voice"], [aria-label*="Connect"]')?.click();"
+            val js = "document.querySelector('[aria-label*=\"Voice\"], [aria-label*=\"Connect\"]')?.click();"
             webViews.forEach { it?.evaluateJavascript(js, null) }
         }
 
         findViewById<Button>(R.id.btnToggleMicAll).setOnClickListener {
-            val js = "document.querySelector('[aria-label*="Mute"]')?.click();"
+            val js = "document.querySelector('[aria-label*=\"Mute\"]')?.click();"
             webViews.forEach { it?.evaluateJavascript(js, null) }
         }
     }
