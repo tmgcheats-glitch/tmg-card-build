@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "TMG LOUD",
+  "version": "1.4",
+  "description": "Loud, steady, uncut mic up to x100 with talk priority for Discord voice calls",
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://discord.com/*",
+    "https://discordapp.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://discord.com/*", "https://discordapp.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["injected.js"],
+      "matches": ["https://discord.com/*", "https://discordapp.com/*"]
+    }
+  ]
+}
