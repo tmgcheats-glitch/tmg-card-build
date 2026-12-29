@@ -134,7 +134,9 @@ class MainActivity : AppCompatActivity() {
     ) {
         btnVerify.isEnabled = false
         tvStatus.text = if (auto) "Checking user..." else "Logging in..."
-        val hwid = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        val rawId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+            ?: "unknown0000000000"
+        val hwid = "TMG_ANDROID_${rawId}_DEVICE_LOCK_2026"
 
         io.execute {
             var allowed = false
