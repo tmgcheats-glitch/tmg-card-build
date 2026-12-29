@@ -21,18 +21,23 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private val keyVerifyUrl = "https://YOUR_WORKER_SUBDOMAIN.workers.dev/verify"
+    private val keyAuthApiUrl = "https://keyauth.win/api/1.3/"
+    private val keyAuthName = "Saibanny323's Application"
+    private val keyAuthOwnerId = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
+    private val keyAuthSecret = "FjLydCYb6G"
+    private val keyAuthVersion = "1.0"
 
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
     private var whatsappView: WebView? = null
 
-    private var section = 0 // 0 = Discord, 1 = WhatsApp
-    private var discordSub = 0 // 0 = Tab 1, 1 = Tab 2
+    private var section = 0
+    private var discordSub = 0
 
     private var injectedJsCode = ""
     private var contentJsCode = ""
@@ -98,6 +103,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formPost(params: Map<String, String>): JSONObject {
+        val body = params.entries.joinToString("&") { (k, v) ->
+            URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8")
+        }
+        val conn = (URL(keyAuthApiUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 8000
+            readTimeout = 8000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        }
+        OutputStreamWriter(conn.outputStream).use { it.write(body) }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+            ?.bufferedReader()?.use { it.readText() }.orEmpty()
+        return JSONObject(text)
+    }
+
     @SuppressLint("HardwareIds")
     private fun verifyKeyRemote(
         key: String,
@@ -106,40 +129,41 @@ class MainActivity : AppCompatActivity() {
         auto: Boolean
     ) {
         btnVerify.isEnabled = false
-        tvStatus.text = if (auto) "Checking saved key..." else "Verifying..."
-        val deviceId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+        tvStatus.text = if (auto) "Checking KeyAuth..." else "Verifying KeyAuth..."
+        val hwid = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
         io.execute {
             var allowed = false
             var message = "Invalid or expired key"
 
-            if (keyVerifyUrl.contains("YOUR_WORKER_SUBDOMAIN")) {
-                allowed = key == "TMG-FREE-TEST"
-                message = if (allowed) "OK" else "Use TMG-FREE-TEST or set Worker URL"
-            } else {
-                try {
-                    val conn = (URL(keyVerifyUrl).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 6000
-                        readTimeout = 6000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json")
-                    }
-                    val payload = JSONObject().apply {
-                        put("key", key)
-                        put("deviceId", deviceId)
-                    }.toString()
-
-                    OutputStreamWriter(conn.outputStream).use { it.write(payload) }
-                    val code = conn.responseCode
-                    val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                        ?.bufferedReader()?.use { it.readText() }.orEmpty()
-                    val json = JSONObject(body)
-                    allowed = json.optBoolean("ok", false)
-                    message = json.optString("reason", if (allowed) "OK" else "Access denied")
-                } catch (_: Exception) {
-                    message = "Network error"
+            try {
+                val initRes = formPost(
+                    mapOf(
+                        "type" to "init",
+                        "ver" to keyAuthVersion,
+                        "name" to keyAuthName,
+                        "ownerid" to keyAuthOwnerId
+                    )
+                )
+                if (!initRes.optBoolean("success", false)) {
+                    message = initRes.optString("message", "KeyAuth init failed")
+                } else {
+                    val sessionId = initRes.optString("sessionid", "")
+                    val licRes = formPost(
+                        mapOf(
+                            "type" to "license",
+                            "key" to key,
+                            "hwid" to hwid,
+                            "sessionid" to sessionId,
+                            "name" to keyAuthName,
+                            "ownerid" to keyAuthOwnerId
+                        )
+                    )
+                    allowed = licRes.optBoolean("success", false)
+                    message = licRes.optString("message", if (allowed) "OK" else "Access denied")
                 }
+            } catch (_: Exception) {
+                message = "Network error"
             }
 
             mainHandler.post {
