@@ -13,41 +13,22 @@
     bassActive:false, bassLevel:0.5,
     echoActive:false, echoLevel:0,
     reverbActive:false, reverbLevel:0,
-    repeaterActive:false, repeaterLevel:0
+    repeaterActive:false, repeaterLevel:0,
+    outputVolumeActive:false, outputVolumeLevel:80000,
+    outputGainActive:false, outputGainLevel:10000
   };
   var KEYS = Object.keys(DEFAULTS);
-
-  if (ext && ext.runtime && ext.runtime.getURL) {
-    var script = document.createElement('script');
-    script.src = ext.runtime.getURL('injected.js');
-    (document.head || document.documentElement).appendChild(script);
-    script.onload = function () { this.remove(); };
-  }
 
   function pushSettings() {
     if (ext && ext.storage && ext.storage.local) {
       ext.storage.local.get(KEYS, function (s) {
-        window.postMessage({ type: 'TMG_SETTINGS', settings: s }, '*');
+        window.postMessage({ type: 'TMG_SETTINGS', settings: Object.assign({}, DEFAULTS, s) }, '*');
       });
     } else {
       window.postMessage({ type: 'TMG_SETTINGS', settings: DEFAULTS }, '*');
     }
   }
   pushSettings();
-  if (ext && ext.storage && ext.storage.onChanged) {
-    ext.storage.onChanged.addListener(pushSettings);
-  }
-
-  window.addEventListener('message', function (e) {
-    if (e.source !== window) return;
-    if (e.data && e.data.type === 'TMG_REQUEST_SETTINGS') pushSettings();
-    if (e.data && e.data.type === 'TMG_SET') {
-      var patch = {};
-      patch[e.data.key] = e.data.value;
-      if (ext && ext.storage && ext.storage.local) ext.storage.local.set(patch);
-      window.postMessage({ type: 'TMG_SETTINGS', settings: patch }, '*');
-    }
-  });
 
   var CSS = [
     '#__tmg_bar__{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;font-family:system-ui,sans-serif;max-width:96vw}',
@@ -63,26 +44,25 @@
     '.tmg-tog.act{background:#d41828;border-color:#ff2d3d}',
     '.tmg-srow{display:flex;align-items:center;gap:10px;margin-top:8px}',
     '.tmg-slider{flex:1;accent-color:#ff2d3d}',
-    '.tmg-val{font-size:11px;font-family:monospace;color:#ff8a93;min-width:52px;text-align:right}'
+    '.tmg-val{font-size:11px;font-family:monospace;color:#ff8a93;min-width:56px;text-align:right}'
   ].join('');
 
   var features = [
-    { key:'loudMic',    label:'Loud Mic',         desc:'Ultra boost up to ×10000', min:1, max:100, step:1 },
-    { key:'voiceLock',  label:'Voice Lock',       desc:'Steady voice', noSlider:true },
-    { key:'rawMic',     label:'Raw Mic',          desc:'Anti-cut', noSlider:true },
-    { key:'priority',   label:'Talk Priority',    desc:'Duck others', min:0, max:1, step:.01 },
-    { key:'distortion', label:'Distorted Sound',  desc:'Heavy distortion', min:0, max:1, step:.01 },
-    { key:'bass',       label:'Bass Boost',       desc:'Deep voice', min:0, max:1, step:.01 },
-    { key:'echo',       label:'Echo',             desc:'Repeating echo', min:0, max:1, step:.01 },
-    { key:'reverb',     label:'Reverb',           desc:'Hall effect', min:0, max:1, step:.01 },
-    { key:'repeater',   label:'Repeater',         desc:'Loop voice', noSlider:true }
+    { key:'loudMic',      label:'Loud Mic',        desc:'Ultra boost up to ×10000', min:1, max:100, step:1 },
+    { key:'outputVolume', label:'Output Volume',   desc:'Outgoing cap 80k', min:0, max:80000, step:1000 },
+    { key:'outputGain',   label:'Output Gain',     desc:'Outgoing boost 10k', min:0, max:10000, step:250 },
+    { key:'voiceLock',    label:'Voice Lock',      desc:'Steady voice', noSlider:true },
+    { key:'rawMic',       label:'Raw Mic',         desc:'Anti-cut', noSlider:true },
+    { key:'distortion',   label:'Distorted Sound', desc:'Heavy distortion', min:0, max:1, step:.01 },
+    { key:'bass',         label:'Bass Boost',      desc:'Deep voice', min:0, max:1, step:.01 },
+    { key:'echo',         label:'Echo',            desc:'Repeating echo', min:0, max:1, step:.01 },
+    { key:'reverb',       label:'Reverb',          desc:'Hall effect', min:0, max:1, step:.01 }
   ];
 
   function buildBar() {
     if (document.getElementById(BAR_ID)) return;
     var wrap = document.createElement('div');
     wrap.id = BAR_ID;
-
     var style = document.createElement('style');
     style.textContent = CSS;
     wrap.appendChild(style);
@@ -143,11 +123,13 @@
 
         var valSpan = document.createElement('span');
         valSpan.className = 'tmg-val';
-        valSpan.textContent = f.key === 'loudMic' ? '×100' : '0%';
+        valSpan.textContent = f.key === 'loudMic' ? '×100' : String(DEFAULTS[lk]);
 
         slider.addEventListener('input', function () {
           var v = parseFloat(slider.value) || 0;
-          valSpan.textContent = f.key === 'loudMic' ? ('×' + Math.round(v * 100)) : (Math.round(v * 100) + '%');
+          if (f.key === 'loudMic') valSpan.textContent = '×' + Math.round(v * 100);
+          else if (f.key === 'outputVolume' || f.key === 'outputGain') valSpan.textContent = Math.round(v / 1000) + 'k';
+          else valSpan.textContent = Math.round(v * 100) + '%';
           schedulePatch(lk, v);
         }, { passive: true });
 
@@ -155,7 +137,6 @@
         srow.appendChild(valSpan);
         card.appendChild(srow);
       }
-
       panel.appendChild(card);
     });
 
