@@ -29,7 +29,7 @@ class MainActivity : AppCompatActivity() {
     private val keyAuthApiUrl = "https://keyauth.win/api/1.3/"
     private val keyAuthName = "Saibanny323's Application"
     private val keyAuthOwnerId = "FjLydCYb6G"
-    private val keyAuthSecret = "FjLydCYb6G"
+    private val keyAuthSecret = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
     private val keyAuthVersion = "1.0"
 
     private var discordAcc1: WebView? = null
@@ -150,7 +150,8 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
                 if (!initRes.optBoolean("success", false)) {
-                    message = initRes.optString("message", "KeyAuth init failed")
+                    message = initRes.optString("message", "KeyAuth init failed") +
+                        " (len=${keyAuthOwnerId.trim().length})"
                 } else {
                     val sessionId = initRes.optString("sessionid", "")
                     val loginRes = formPost(
