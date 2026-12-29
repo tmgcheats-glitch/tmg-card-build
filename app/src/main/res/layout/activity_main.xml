@@ -1,109 +1,100 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
     android:background="#000000">
 
-    <!-- Key Verification Top Bar -->
     <LinearLayout
-        android:id="@+id/authBar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:padding="6dp"
-        android:background="#0D0D10"
-        android:gravity="center_vertical">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <EditText
-            android:id="@+id/keyInput"
-            android:layout_width="0dp"
-            android:layout_height="38dp"
+        <HorizontalScrollView
+            android:id="@+id/tabStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#0A0A0A"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:padding="6dp">
+
+                <Button android:id="@+id/tab1" android:layout_width="wrap_content" android:layout_height="40dp" android:text="T1" />
+                <Button android:id="@+id/tab2" android:layout_width="wrap_content" android:layout_height="40dp" android:text="T2" />
+                <Button android:id="@+id/tab3" android:layout_width="wrap_content" android:layout_height="40dp" android:text="T3" />
+                <Button android:id="@+id/tab4" android:layout_width="wrap_content" android:layout_height="40dp" android:text="T4" />
+                <Button android:id="@+id/tab5" android:layout_width="wrap_content" android:layout_height="40dp" android:text="T5" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <FrameLayout
+            android:id="@+id/webContainer"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:hint="Enter Key (or DEV)"
-            android:textColor="#FFFFFF"
-            android:textColorHint="#777788"
-            android:background="#18181D"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:textSize="13sp"
-            android:singleLine="true" />
+            android:background="#000000" />
 
-        <Button
-            android:id="@+id/btnVerifyKey"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:text="Unlock"
-            android:textColor="#000000"
-            android:backgroundTint="#FFFFFF"
-            android:textSize="12sp" />
+        <LinearLayout
+            android:id="@+id/vcBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#0A0A0A"
+            android:orientation="horizontal"
+            android:padding="6dp">
 
-        <Button
-            android:id="@+id/btnOwnerPanel"
-            android:layout_width="wrap_content"
-            android:layout_height="38dp"
-            android:layout_marginStart="6dp"
-            android:text="Keys"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#FF2D3D"
-            android:textSize="12sp"
-            android:visibility="gone" />
+            <Button
+                android:id="@+id/btnJoinAllVc"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:text="Join VC" />
+
+            <Button
+                android:id="@+id/btnToggleMicAll"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_weight="1"
+                android:text="Mute / Unmute" />
+        </LinearLayout>
     </LinearLayout>
 
-    <!-- 5 Tabs Strip -->
-    <LinearLayout
-        android:id="@+id/tabStrip"
-        android:layout_width="match_parent"
-        android:layout_height="36dp"
-        android:orientation="horizontal"
-        android:background="#08080A"
-        android:visibility="gone">
-
-        <Button android:id="@+id/tab1" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="T1" android:textColor="#FFFFFF" android:backgroundTint="#18181C" android:textSize="11sp" />
-        <Button android:id="@+id/tab2" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="T2" android:textColor="#FFFFFF" android:backgroundTint="#18181C" android:textSize="11sp" />
-        <Button android:id="@+id/tab3" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="T3" android:textColor="#FFFFFF" android:backgroundTint="#18181C" android:textSize="11sp" />
-        <Button android:id="@+id/tab4" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="T4" android:textColor="#FFFFFF" android:backgroundTint="#18181C" android:textSize="11sp" />
-        <Button android:id="@+id/tab5" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:text="T5" android:textColor="#FFFFFF" android:backgroundTint="#18181C" android:textSize="11sp" />
-    </LinearLayout>
-
-    <!-- WebView Container -->
     <FrameLayout
-        android:id="@+id/webContainer"
+        android:id="@+id/welcomeOverlay"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="#000000" />
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="true">
 
-    <!-- Bottom Multi-Tab VC Bar -->
-    <LinearLayout
-        android:id="@+id/vcBar"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:orientation="horizontal"
-        android:background="#0D0D10"
-        android:padding="4dp"
-        android:visibility="gone">
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp">
 
-        <Button
-            android:id="@+id/btnJoinAllVc"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:text="Join All VC"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#1E1E24"
-            android:textSize="11sp" />
+            <TextView
+                android:id="@+id/welcomeTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Welcome to TMG Discord"
+                android:textColor="#FFFFFF"
+                android:textSize="30sp"
+                android:textStyle="bold" />
 
-        <Button
-            android:id="@+id/btnToggleMicAll"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:layout_marginStart="4dp"
-            android:text="Mute/Unmute All"
-            android:textColor="#FFFFFF"
-            android:backgroundTint="#1E1E24"
-            android:textSize="11sp" />
-    </LinearLayout>
-</LinearLayout>
+            <TextView
+                android:id="@+id/welcomeSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:letterSpacing="0.18"
+                android:text="Developed by Rapper"
+                android:textColor="#B8FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>
