@@ -459,8 +459,9 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebSettings(wv: WebView, isWa: Boolean) {
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(wv, true)
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         wv.settings.javaScriptEnabled = true
@@ -474,9 +475,11 @@ class MainActivity : AppCompatActivity() {
         if (isWa) {
             wv.settings.useWideViewPort = true
             wv.settings.loadWithOverviewMode = true
+            wv.settings.setGeolocationEnabled(true)
             wv.setInitialScale(75)
             wv.settings.userAgentString =
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            cookieManager.flush()
         } else {
             wv.settings.useWideViewPort = false
             wv.settings.loadWithOverviewMode = false
