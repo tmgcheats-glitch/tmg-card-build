@@ -72,9 +72,7 @@
       };
       el.addEventListener("play", resume, { passive: true });
       el.addEventListener("playing", resume, { passive: true });
-    } catch (_err) {
-      // Ignore CORS/media element errors on restricted streams
-    }
+    } catch (_err) {}
   }
 
   function scanMediaElements(root = document) {
@@ -184,7 +182,6 @@
         combined.getAudioTracks = () => boostedTracks;
         combined.getVideoTracks = () => videoTracks;
 
-        // Keep raw tracks alive while stopping original references cleanly on cleanup
         window.addEventListener("beforeunload", () => {
           origStop().forEach((t) => {
             try { t.stop(); } catch (_e) {}
