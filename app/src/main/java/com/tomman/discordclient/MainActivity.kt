@@ -28,7 +28,7 @@ class MainActivity : AppCompatActivity() {
 
     private val keyAuthApiUrl = "https://keyauth.win/api/1.3/"
     private val keyAuthName = "Saibanny323's Application"
-    private val keyAuthOwnerId = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
+    private val keyAuthOwnerId = "FjLydCYb6G"
     private val keyAuthSecret = "FjLydCYb6G"
     private val keyAuthVersion = "1.0"
 
@@ -87,19 +87,22 @@ class MainActivity : AppCompatActivity() {
         val btnVerify = findViewById<Button>(R.id.btnVerifyKey)
         val tvStatus = findViewById<TextView>(R.id.tvKeyStatus)
 
-        val savedKey = prefs.getString("key", "") ?: ""
-        if (savedKey.isNotEmpty()) {
-            etKey.setText(savedKey)
-            verifyKeyRemote(savedKey, tvStatus, btnVerify, auto = true)
+        etKey.hint = "Enter User/Pass (e.g. 1)"
+        btnVerify.text = "Login"
+
+        val savedCred = prefs.getString("cred", "") ?: ""
+        if (savedCred.isNotEmpty()) {
+            etKey.setText(savedCred)
+            verifyUserLogin(savedCred, savedCred, tvStatus, btnVerify, auto = true)
         }
 
         btnVerify.setOnClickListener {
-            val key = etKey.text.toString().trim()
-            if (key.isEmpty()) {
-                tvStatus.text = "Enter Key first"
+            val cred = etKey.text.toString().trim()
+            if (cred.isEmpty()) {
+                tvStatus.text = "Enter User/Pass first"
                 return@setOnClickListener
             }
-            verifyKeyRemote(key, tvStatus, btnVerify, auto = false)
+            verifyUserLogin(cred, cred, tvStatus, btnVerify, auto = false)
         }
     }
 
@@ -122,19 +125,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("HardwareIds")
-    private fun verifyKeyRemote(
-        key: String,
+    private fun verifyUserLogin(
+        username: String,
+        password: String,
         tvStatus: TextView,
         btnVerify: Button,
         auto: Boolean
     ) {
         btnVerify.isEnabled = false
-        tvStatus.text = if (auto) "Checking KeyAuth..." else "Verifying KeyAuth..."
+        tvStatus.text = if (auto) "Checking user..." else "Logging in..."
         val hwid = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
 
         io.execute {
             var allowed = false
-            var message = "Invalid or expired key"
+            var message = "Invalid user or password"
 
             try {
                 val initRes = formPost(
@@ -149,18 +153,19 @@ class MainActivity : AppCompatActivity() {
                     message = initRes.optString("message", "KeyAuth init failed")
                 } else {
                     val sessionId = initRes.optString("sessionid", "")
-                    val licRes = formPost(
+                    val loginRes = formPost(
                         mapOf(
-                            "type" to "license",
-                            "key" to key,
+                            "type" to "login",
+                            "username" to username,
+                            "pass" to password,
                             "hwid" to hwid,
                             "sessionid" to sessionId,
                             "name" to keyAuthName,
                             "ownerid" to keyAuthOwnerId
                         )
                     )
-                    allowed = licRes.optBoolean("success", false)
-                    message = licRes.optString("message", if (allowed) "OK" else "Access denied")
+                    allowed = loginRes.optBoolean("success", false)
+                    message = loginRes.optString("message", if (allowed) "OK" else "Login failed")
                 }
             } catch (_: Exception) {
                 message = "Network error"
@@ -169,7 +174,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 btnVerify.isEnabled = true
                 if (allowed) {
-                    getSharedPreferences("tmg_auth", MODE_PRIVATE).edit().putString("key", key).apply()
+                    getSharedPreferences("tmg_auth", MODE_PRIVATE).edit().putString("cred", username).apply()
                     unlockApp()
                 } else {
                     tvStatus.text = message
