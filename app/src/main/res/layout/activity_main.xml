@@ -2,7 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#0B0C10">
+    android:background="#0B0D12">
 
     <LinearLayout
         android:id="@+id/mainAppContainer"
@@ -15,7 +15,9 @@
             android:id="@+id/discordSubTabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_margin="10dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="12dp"
             android:background="@drawable/glass_pill"
             android:orientation="horizontal"
             android:padding="4dp">
@@ -26,10 +28,10 @@
                 android:layout_height="38dp"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_active"
-                android:text="Tab 1"
+                android:text="Discord 1"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
-                android:textStyle="bold" />
+                android:textSize="13sp" />
 
             <Button
                 android:id="@+id/btnAcc2"
@@ -37,33 +39,32 @@
                 android:layout_height="38dp"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_idle"
-                android:text="Tab 2"
+                android:text="Discord 2"
                 android:textAllCaps="false"
-                android:textColor="#D8DCE6"
-                android:textStyle="bold" />
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <FrameLayout
             android:id="@+id/webContainer"
             android:layout_width="match_parent"
             android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="#0B0C10" />
+            android:layout_marginTop="8dp"
+            android:layout_weight="1" />
 
         <LinearLayout
-            android:id="@+id/bottomBar"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="62dp"
             android:layout_margin="10dp"
             android:background="@drawable/glass_bar"
+            android:gravity="center"
             android:orientation="horizontal"
-            android:padding="8dp">
+            android:padding="5dp">
 
             <LinearLayout
                 android:id="@+id/navDiscord"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_active"
                 android:clickable="true"
@@ -71,16 +72,9 @@
                 android:gravity="center"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="Discord"
-                    android:src="@drawable/ic_discord" />
-
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
                     android:text="Discord"
                     android:textColor="#FFFFFF"
                     android:textSize="14sp"
@@ -90,8 +84,7 @@
             <LinearLayout
                 android:id="@+id/navWhatsApp"
                 android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="6dp"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_idle"
                 android:clickable="true"
@@ -99,16 +92,9 @@
                 android:gravity="center"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
-                    android:contentDescription="WhatsApp"
-                    android:src="@drawable/ic_whatsapp" />
-
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
                     android:text="WhatsApp"
                     android:textColor="#FFFFFF"
                     android:textSize="14sp"
@@ -121,77 +107,77 @@
         android:id="@+id/keyGateOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#000000"
-        android:clickable="true"
-        android:focusable="true">
+        android:background="#0B0D12"
+        android:padding="24dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:padding="24dp">
+            android:orientation="vertical">
 
             <TextView
                 android:id="@+id/welcomeTitle"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center"
                 android:text="Welcome to TMG Discord"
                 android:textColor="#FFFFFF"
-                android:textSize="28sp"
+                android:textSize="24sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/welcomeSub"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:letterSpacing="0.2"
+                android:layout_marginTop="4dp"
+                android:gravity="center"
                 android:text="Developed by Rapper"
-                android:textColor="#B8FFFFFF"
-                android:textSize="12sp" />
+                android:textColor="#9AA4B2"
+                android:textSize="13sp" />
 
             <LinearLayout
                 android:id="@+id/keyBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="28dp"
-                android:background="@drawable/glass_pill"
+                android:layout_marginTop="24dp"
+                android:background="@drawable/glass_bar"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="18dp">
 
                 <EditText
                     android:id="@+id/etLicenseKey"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
-                    android:background="@drawable/glass_btn_idle"
-                    android:hint="Enter Key"
-                    android:inputType="textCapCharacters"
-                    android:paddingHorizontal="14dp"
+                    android:background="@drawable/glass_pill"
+                    android:hint="Enter KeyAuth License Key"
+                    android:inputType="text"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
                     android:textColor="#FFFFFF"
-                    android:textColorHint="#88FFFFFF"
+                    android:textColorHint="#7B8594"
                     android:textSize="14sp" />
 
                 <Button
                     android:id="@+id/btnVerifyKey"
                     android:layout_width="match_parent"
-                    android:layout_height="46dp"
+                    android:layout_height="48dp"
                     android:layout_marginTop="12dp"
                     android:background="@drawable/glass_btn_active"
-                    android:text="Login with Key"
+                    android:text="Verify Key"
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
-                    android:textStyle="bold" />
+                    android:textSize="15sp" />
 
                 <TextView
                     android:id="@+id/tvKeyStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="10dp"
                     android:gravity="center"
-                    android:textColor="#FF7B86"
-                    android:textSize="12sp" />
+                    android:text=""
+                    android:textColor="#93C5FD"
+                    android:textSize="13sp" />
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
