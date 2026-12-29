@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.media.AudioManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -427,12 +426,13 @@ class MainActivity : AppCompatActivity() {
         if (isWa) {
             wv.settings.useWideViewPort = true
             wv.settings.loadWithOverviewMode = true
-            wv.settings.setInitialScale(75)
+            wv.setInitialScale(75)
             wv.settings.userAgentString =
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         } else {
             wv.settings.useWideViewPort = false
             wv.settings.loadWithOverviewMode = false
+            wv.setInitialScale(0)
             wv.settings.userAgentString =
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         }
