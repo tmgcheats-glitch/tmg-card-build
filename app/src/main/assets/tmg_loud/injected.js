@@ -2,13 +2,23 @@
   if (window.__TMG_AUDIO_ENGINE__) return;
 
   const PRESETS = {
-    normal: { highpass: 85,   lowpass: 18000, detune: 0,    ringHz: 0 },
-    deep:   { highpass: 55,   lowpass: 2200,  detune: -420, ringHz: 0 },
-    chip:   { highpass: 260,  lowpass: 11000, detune: 520,  ringHz: 0 },
-    robot:  { highpass: 160,  lowpass: 4200,  detune: 0,    ringHz: 55 },
-    demon:  { highpass: 40,   lowpass: 1900,  detune: -680, ringHz: 28 },
-    god:    { highpass: 95,   lowpass: 14000, detune: -140, ringHz: 0 },
-    alien:  { highpass: 320,  lowpass: 8500,  detune: 780,  ringHz: 190 }
+    normal:     { highpass: 85,   lowpass: 18000, ringHz: 0,   feedback: 0.35 },
+    deep:       { highpass: 55,   lowpass: 2200,  ringHz: 0,   feedback: 0.35 },
+    chip:       { highpass: 260,  lowpass: 11000, ringHz: 0,   feedback: 0.30 },
+    robot:      { highpass: 160,  lowpass: 4200,  ringHz: 55,  feedback: 0.45 },
+    demon:      { highpass: 40,   lowpass: 1900,  ringHz: 28,  feedback: 0.55 },
+    god:        { highpass: 95,   lowpass: 14000, ringHz: 0,   feedback: 0.60 },
+    alien:      { highpass: 320,  lowpass: 8500,  ringHz: 190, feedback: 0.48 },
+    radio:      { highpass: 420,  lowpass: 3100,  ringHz: 0,   feedback: 0.22 },
+    megaphone:  { highpass: 340,  lowpass: 4800,  ringHz: 18,  feedback: 0.40 },
+    cave:       { highpass: 65,   lowpass: 5200,  ringHz: 0,   feedback: 0.72 },
+    ghost:      { highpass: 220,  lowpass: 7200,  ringHz: 115, feedback: 0.68 },
+    cyber:      { highpass: 280,  lowpass: 9500,  ringHz: 310, feedback: 0.45 },
+    underwater: { highpass: 30,   lowpass: 950,   ringHz: 14,  feedback: 0.58 },
+    sith:       { highpass: 48,   lowpass: 1700,  ringHz: 36,  feedback: 0.50 },
+    anime:      { highpass: 380,  lowpass: 13500, ringHz: 0,   feedback: 0.25 },
+    telephone:  { highpass: 520,  lowpass: 2700,  ringHz: 0,   feedback: 0.18 },
+    helium:     { highpass: 460,  lowpass: 15000, ringHz: 0,   feedback: 0.28 }
   };
 
   const state = {
@@ -29,6 +39,7 @@
     reverbWetNodes: [],
     echoWetNodes: [],
     echoDelayNodes: [],
+    echoFeedbackNodes: [],
     dryNodes: [],
     hpNodes: [],
     lpNodes: [],
@@ -43,7 +54,7 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 3.0, decay = 2.2) {
+  function createImpulseResponse(ctx, seconds = 2.8, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
@@ -51,35 +62,27 @@
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
         const env = Math.pow(1 - i / len, decay);
-        const preDelay = i < rate * 0.04 ? 0.2 : 1.0;
-        data[i] = (Math.random() * 2 - 1) * env * preDelay;
+        data[i] = (Math.random() * 2 - 1) * env;
       }
     }
     return impulse;
   }
 
   function attachAudioElementBoost(el) {
-    if (!el || state.mediaElements.has(el)) return;
-    if (!(el instanceof HTMLMediaElement)) return;
+    if (!el || state.mediaElements.has(el) || !(el instanceof HTMLMediaElement)) return;
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
-
       const ctx = new AudioCtx();
       const src = ctx.createMediaElementSource(el);
       const outGain = ctx.createGain();
-
       outGain.gain.value = state.muted ? 0 : state.outputVolume;
       src.connect(outGain);
       outGain.connect(ctx.destination);
-
       state.mediaElements.add(el);
       state.contexts.push(ctx);
       state.outGainNodes.push(outGain);
-
-      const resume = () => {
-        if (ctx.state === "suspended") ctx.resume().catch(() => {});
-      };
+      const resume = () => { if (ctx.state === "suspended") ctx.resume().catch(() => {}); };
       el.addEventListener("play", resume, { passive: true });
       el.addEventListener("playing", resume, { passive: true });
     } catch (_e) {}
@@ -105,6 +108,7 @@
     state.reverbWetNodes.forEach((n) => { try { n.gain.value = revVal; } catch (_e) {} });
     state.echoWetNodes.forEach((n) => { try { n.gain.value = echoVal; } catch (_e) {} });
     state.echoDelayNodes.forEach((n) => { try { n.delayTime.value = state.echoDelaySec; } catch (_e) {} });
+    state.echoFeedbackNodes.forEach((n) => { try { n.gain.value = preset.feedback; } catch (_e) {} });
     state.dryNodes.forEach((n) => { try { n.gain.value = dryVal; } catch (_e) {} });
     state.hpNodes.forEach((n) => { try { n.frequency.value = preset.highpass; } catch (_e) {} });
     state.lpNodes.forEach((n) => { try { n.frequency.value = preset.lowpass; } catch (_e) {} });
@@ -151,7 +155,7 @@
           const ringGain = ctx.createGain();
           ringGain.gain.value = 0.0;
           const osc = ctx.createOscillator();
-          osc.type = preset.ringHz > 120 ? "sawtooth" : "square";
+          osc.type = preset.ringHz > 140 ? "sawtooth" : "square";
           osc.frequency.value = preset.ringHz;
           osc.connect(ringGain.gain);
           osc.start();
@@ -160,14 +164,14 @@
         }
 
         const convolver = ctx.createConvolver();
-        convolver.buffer = createImpulseResponse(ctx, 3.0, 2.2);
+        convolver.buffer = createImpulseResponse(ctx, 2.8, 2.2);
         const revGain = ctx.createGain();
         revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel;
 
         const echoDelay = ctx.createDelay(2.0);
         echoDelay.delayTime.value = state.echoDelaySec;
         const echoFeedback = ctx.createGain();
-        echoFeedback.gain.value = 0.42;
+        echoFeedback.gain.value = preset.feedback;
         const echoGain = ctx.createGain();
         echoGain.gain.value = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
 
@@ -198,6 +202,7 @@
         state.reverbWetNodes.push(revGain);
         state.echoWetNodes.push(echoGain);
         state.echoDelayNodes.push(echoDelay);
+        state.echoFeedbackNodes.push(echoFeedback);
         state.dryNodes.push(dryGain);
         state.hpNodes.push(hp);
         state.lpNodes.push(lp);
