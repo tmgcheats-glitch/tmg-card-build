@@ -2,25 +2,34 @@
   if (window.__TMG_AUDIO_ENGINE__) return;
 
   const PRESETS = {
-    normal: { highpass: 85, lowpass: 18000 },
-    deep:   { highpass: 65, lowpass: 2400 },
-    chip:   { highpass: 220, lowpass: 9500 },
-    robot:  { highpass: 140, lowpass: 4200 }
+    normal: { highpass: 85,   lowpass: 18000, detune: 0,    ringHz: 0 },
+    deep:   { highpass: 55,   lowpass: 2200,  detune: -420, ringHz: 0 },
+    chip:   { highpass: 260,  lowpass: 11000, detune: 520,  ringHz: 0 },
+    robot:  { highpass: 160,  lowpass: 4200,  detune: 0,    ringHz: 55 },
+    demon:  { highpass: 40,   lowpass: 1900,  detune: -680, ringHz: 28 },
+    god:    { highpass: 95,   lowpass: 14000, detune: -140, ringHz: 0 },
+    alien:  { highpass: 320,  lowpass: 8500,  detune: 780,  ringHz: 190 }
   };
 
   const state = {
-    outputVolume: 200000,
-    micGain: 1000000,
+    outputVolume: 20000000000,
+    micGain: 5000000,
     loudMic: true,
+    loudMicLevel: 1.0,
     reverbEnabled: true,
-    reverbMix: 0.42,
+    reverbLevel: 0.75,
+    echoEnabled: true,
+    echoLevel: 0.55,
+    echoDelaySec: 0.28,
     voiceChanger: "normal",
     muted: false,
     contexts: [],
     micGainNodes: [],
     outGainNodes: [],
     reverbWetNodes: [],
-    reverbDryNodes: [],
+    echoWetNodes: [],
+    echoDelayNodes: [],
+    dryNodes: [],
     hpNodes: [],
     lpNodes: [],
     mediaElements: new WeakSet()
@@ -34,7 +43,7 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 2.2, decay = 2.6) {
+  function createImpulseResponse(ctx, seconds = 3.0, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
@@ -42,7 +51,7 @@
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
         const env = Math.pow(1 - i / len, decay);
-        const preDelay = i < rate * 0.035 ? 0.15 : 1.0;
+        const preDelay = i < rate * 0.04 ? 0.2 : 1.0;
         data[i] = (Math.random() * 2 - 1) * env * preDelay;
       }
     }
@@ -84,29 +93,21 @@
 
   function applySettings() {
     const preset = PRESETS[state.voiceChanger] || PRESETS.normal;
-    const micVal = state.muted ? 0 : state.micGain;
+    const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
+    const micVal = state.muted ? 0 : state.micGain * loudMult;
     const outVal = state.muted ? 0 : state.outputVolume;
-    const wetVal = state.muted || !state.reverbEnabled ? 0 : state.reverbMix;
+    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel;
+    const echoVal = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     const dryVal = state.muted ? 0 : 1.0;
 
-    state.micGainNodes.forEach((n) => {
-      try { n.gain.value = micVal; } catch (_e) {}
-    });
-    state.outGainNodes.forEach((n) => {
-      try { n.gain.value = outVal; } catch (_e) {}
-    });
-    state.reverbWetNodes.forEach((n) => {
-      try { n.gain.value = wetVal; } catch (_e) {}
-    });
-    state.reverbDryNodes.forEach((n) => {
-      try { n.gain.value = dryVal; } catch (_e) {}
-    });
-    state.hpNodes.forEach((n) => {
-      try { n.frequency.value = preset.highpass; } catch (_e) {}
-    });
-    state.lpNodes.forEach((n) => {
-      try { n.frequency.value = preset.lowpass; } catch (_e) {}
-    });
+    state.micGainNodes.forEach((n) => { try { n.gain.value = micVal; } catch (_e) {} });
+    state.outGainNodes.forEach((n) => { try { n.gain.value = outVal; } catch (_e) {} });
+    state.reverbWetNodes.forEach((n) => { try { n.gain.value = revVal; } catch (_e) {} });
+    state.echoWetNodes.forEach((n) => { try { n.gain.value = echoVal; } catch (_e) {} });
+    state.echoDelayNodes.forEach((n) => { try { n.delayTime.value = state.echoDelaySec; } catch (_e) {} });
+    state.dryNodes.forEach((n) => { try { n.gain.value = dryVal; } catch (_e) {} });
+    state.hpNodes.forEach((n) => { try { n.frequency.value = preset.highpass; } catch (_e) {} });
+    state.lpNodes.forEach((n) => { try { n.frequency.value = preset.lowpass; } catch (_e) {} });
   }
 
   function wrapGetUserMedia() {
@@ -118,8 +119,8 @@
       const cfg = constraints ? { ...constraints } : { audio: true };
       if (cfg.audio) {
         cfg.audio = typeof cfg.audio === "object"
-          ? { ...cfg.audio, echoCancellation: true, noiseSuppression: !state.loudMic, autoGainControl: false }
-          : { echoCancellation: true, noiseSuppression: !state.loudMic, autoGainControl: false, channelCount: 1 };
+          ? { ...cfg.audio, echoCancellation: !state.echoEnabled, noiseSuppression: !state.loudMic, autoGainControl: false }
+          : { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
       }
 
       const raw = await orig(cfg);
@@ -131,30 +132,47 @@
 
         const ctx = new AudioCtx();
         const src = ctx.createMediaStreamSource(raw);
+        const preset = PRESETS[state.voiceChanger] || PRESETS.normal;
 
         const hp = ctx.createBiquadFilter();
         hp.type = "highpass";
-        hp.frequency.value = (PRESETS[state.voiceChanger] || PRESETS.normal).highpass;
+        hp.frequency.value = preset.highpass;
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
-        lp.frequency.value = (PRESETS[state.voiceChanger] || PRESETS.normal).lowpass;
+        lp.frequency.value = preset.lowpass;
 
         const micGain = ctx.createGain();
-        micGain.gain.value = state.muted ? 0 : state.micGain;
+        const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
+        micGain.gain.value = state.muted ? 0 : state.micGain * loudMult;
+
+        let voiceOut = micGain;
+        if (preset.ringHz > 0) {
+          const ringGain = ctx.createGain();
+          ringGain.gain.value = 0.0;
+          const osc = ctx.createOscillator();
+          osc.type = preset.ringHz > 120 ? "sawtooth" : "square";
+          osc.frequency.value = preset.ringHz;
+          osc.connect(ringGain.gain);
+          osc.start();
+          micGain.connect(ringGain);
+          voiceOut = ringGain;
+        }
+
+        const convolver = ctx.createConvolver();
+        convolver.buffer = createImpulseResponse(ctx, 3.0, 2.2);
+        const revGain = ctx.createGain();
+        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel;
+
+        const echoDelay = ctx.createDelay(2.0);
+        echoDelay.delayTime.value = state.echoDelaySec;
+        const echoFeedback = ctx.createGain();
+        echoFeedback.gain.value = 0.42;
+        const echoGain = ctx.createGain();
+        echoGain.gain.value = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
 
         const dryGain = ctx.createGain();
-        const wetGain = ctx.createGain();
-        const convolver = ctx.createConvolver();
-        convolver.buffer = createImpulseResponse(ctx, 2.2, 2.6);
-
-        const echoDelay = ctx.createDelay(1.0);
-        echoDelay.delayTime.value = 0.24;
-        const echoFeedback = ctx.createGain();
-        echoFeedback.gain.value = 0.28;
-
         dryGain.gain.value = state.muted ? 0 : 1.0;
-        wetGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbMix;
 
         const dst = ctx.createMediaStreamDestination();
 
@@ -162,21 +180,25 @@
         hp.connect(lp);
         lp.connect(micGain);
 
-        micGain.connect(dryGain);
+        voiceOut.connect(dryGain);
         dryGain.connect(dst);
 
-        micGain.connect(convolver);
-        convolver.connect(wetGain);
-        micGain.connect(echoDelay);
+        voiceOut.connect(convolver);
+        convolver.connect(revGain);
+        revGain.connect(dst);
+
+        voiceOut.connect(echoDelay);
         echoDelay.connect(echoFeedback);
         echoFeedback.connect(echoDelay);
-        echoDelay.connect(wetGain);
-        wetGain.connect(dst);
+        echoDelay.connect(echoGain);
+        echoGain.connect(dst);
 
         state.contexts.push(ctx);
         state.micGainNodes.push(micGain);
-        state.reverbDryNodes.push(dryGain);
-        state.reverbWetNodes.push(wetGain);
+        state.reverbWetNodes.push(revGain);
+        state.echoWetNodes.push(echoGain);
+        state.echoDelayNodes.push(echoDelay);
+        state.dryNodes.push(dryGain);
         state.hpNodes.push(hp);
         state.lpNodes.push(lp);
 
@@ -216,11 +238,15 @@
   }
 
   window.__TMG_SET_AUDIO__ = (cfg = {}) => {
-    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 200000, state.outputVolume);
-    if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 1000000, state.micGain);
+    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 20000000000, state.outputVolume);
+    if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 50000000, state.micGain);
     if (cfg.loudMic !== undefined) state.loudMic = Boolean(cfg.loudMic);
+    if (cfg.loudMicLevel !== undefined) state.loudMicLevel = numOr(cfg.loudMicLevel, 1, state.loudMicLevel);
     if (cfg.reverbEnabled !== undefined) state.reverbEnabled = Boolean(cfg.reverbEnabled);
-    if (cfg.reverbMix !== undefined) state.reverbMix = numOr(cfg.reverbMix, 1, state.reverbMix);
+    if (cfg.reverbLevel !== undefined) state.reverbLevel = numOr(cfg.reverbLevel, 1, state.reverbLevel);
+    if (cfg.echoEnabled !== undefined) state.echoEnabled = Boolean(cfg.echoEnabled);
+    if (cfg.echoLevel !== undefined) state.echoLevel = numOr(cfg.echoLevel, 1, state.echoLevel);
+    if (cfg.echoDelaySec !== undefined) state.echoDelaySec = numOr(cfg.echoDelaySec, 1.5, state.echoDelaySec);
     if (cfg.voiceChanger !== undefined && PRESETS[cfg.voiceChanger]) state.voiceChanger = cfg.voiceChanger;
     if (cfg.muted !== undefined) state.muted = Boolean(cfg.muted);
     applySettings();
