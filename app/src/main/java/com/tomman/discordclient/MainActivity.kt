@@ -230,6 +230,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.navWhatsApp).setOnClickListener {
             section = 1
+            setupAudio()
             updateUiAndViews()
         }
         findViewById<Button>(R.id.btnAcc1).setOnClickListener {
@@ -297,6 +298,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     private fun createWebView(url: String, tag: String): WebView {
         val holder = findViewById<FrameLayout>(R.id.webContainer)
+        val isWa = tag == "wa"
         val wv = WebView(this).apply {
             setTag(tag)
             setLayerType(View.LAYER_TYPE_NONE, null)
@@ -305,10 +307,14 @@ class MainActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.mediaPlaybackRequiresUserGesture = false
-            settings.setSupportMultipleWindows(false)
+            settings.setSupportMultipleWindows(true)
+            settings.javaScriptCanOpenWindowsAutomatically = true
             settings.cacheMode = WebSettings.LOAD_DEFAULT
-            settings.userAgentString =
+            settings.userAgentString = if (isWa) {
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            } else {
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            }
 
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -319,10 +325,15 @@ class MainActivity : AppCompatActivity() {
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     request ?: return
-                    val audioOnly = request.resources.filter {
-                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    if (!hasMic()) {
+                        request.deny()
+                        return
+                    }
+                    val granted = request.resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
                     }.toTypedArray()
-                    if (audioOnly.isNotEmpty() && hasMic()) request.grant(audioOnly) else request.deny()
+                    if (granted.isNotEmpty()) request.grant(granted) else request.deny()
                 }
             }
             loadUrl(url)
