@@ -1,156 +1,269 @@
-(function () {
-  'use strict';
+(() => {
+  if (window.__TMG_PANEL_LOADED__) return;
+  window.__TMG_PANEL_LOADED__ = true;
 
-  var ext = (typeof chrome !== 'undefined' && chrome.storage) ? chrome : (typeof browser !== 'undefined' ? browser : null);
-  var BAR_ID = '__tmg_bar__';
-
-  var DEFAULTS = {
-    loudMicActive:false, loudMicLevel:1,
-    voiceLockActive:true,
-    rawMicActive:true,
-    priorityActive:false, priorityLevel:0.8,
-    distortionActive:false, distortionLevel:0,
-    bassActive:false, bassLevel:0.5,
-    echoActive:false, echoLevel:0,
-    reverbActive:false, reverbLevel:0,
-    repeaterActive:false, repeaterLevel:0,
-    outputVolumeActive:false, outputVolumeLevel:80000,
-    outputGainActive:false, outputGainLevel:10000
+  const STORAGE_KEY = "tmg_audio_panel_prefs_v1";
+  const defaults = {
+    micGain: 2.0,
+    outputGain: 1.5,
+    compressorEnabled: true,
+    noiseGateEnabled: true,
+    muted: false,
+    minimized: true
   };
-  var KEYS = Object.keys(DEFAULTS);
 
-  function pushSettings() {
-    if (ext && ext.storage && ext.storage.local) {
-      ext.storage.local.get(KEYS, function (s) {
-        window.postMessage({ type: 'TMG_SETTINGS', settings: Object.assign({}, DEFAULTS, s) }, '*');
-      });
-    } else {
-      window.postMessage({ type: 'TMG_SETTINGS', settings: DEFAULTS }, '*');
+  function loadPrefs() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { ...defaults };
+      return { ...defaults, ...JSON.parse(raw) };
+    } catch (_e) {
+      return { ...defaults };
     }
   }
-  pushSettings();
 
-  var CSS = [
-    '#__tmg_bar__{position:fixed;top:0;left:50%;transform:translateX(-50%);z-index:2147483647;font-family:system-ui,sans-serif;max-width:96vw}',
-    '#__tmg_bar__ *{box-sizing:border-box}',
-    '.tmg-btn{display:flex;align-items:center;gap:8px;margin:0 auto;padding:6px 16px;background:#14090c;border:1px solid rgba(255,45,61,.75);border-top:none;border-radius:0 0 12px 12px;color:#fff;font-size:12px;font-weight:800;letter-spacing:.14em}',
-    '.tmg-dot{width:8px;height:8px;border-radius:50%;background:#ff2d3d}',
-    '.tmg-panel{display:none;width:300px;max-width:95vw;max-height:75vh;overflow-y:auto;background:#08080a;border:1px solid rgba(255,45,61,.4);border-top:none;border-radius:0 0 14px 14px;padding:10px}',
-    '.tmg-card{background:#121215;border:1px solid #26262c;border-radius:12px;padding:10px;margin-bottom:8px}',
-    '.tmg-row{display:flex;align-items:center;justify-content:space-between;gap:8px}',
-    '.tmg-name{font-size:12px;font-weight:700;color:#f5f5f7}',
-    '.tmg-desc{font-size:10px;color:#8b8b96}',
-    '.tmg-tog{padding:4px 10px;border-radius:999px;border:1px solid #3a3a44;background:#222228;color:#fff;font-size:10px;font-weight:700}',
-    '.tmg-tog.act{background:#d41828;border-color:#ff2d3d}',
-    '.tmg-srow{display:flex;align-items:center;gap:10px;margin-top:8px}',
-    '.tmg-slider{flex:1;accent-color:#ff2d3d}',
-    '.tmg-val{font-size:11px;font-family:monospace;color:#ff8a93;min-width:56px;text-align:right}'
-  ].join('');
+  function savePrefs(prefs) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch (_e) {}
+  }
 
-  var features = [
-    { key:'loudMic',      label:'Loud Mic',        desc:'Ultra boost up to ×10000', min:1, max:100, step:1 },
-    { key:'outputVolume', label:'Output Volume',   desc:'Outgoing cap 80k', min:0, max:80000, step:1000 },
-    { key:'outputGain',   label:'Output Gain',     desc:'Outgoing boost 10k', min:0, max:10000, step:250 },
-    { key:'voiceLock',    label:'Voice Lock',      desc:'Steady voice', noSlider:true },
-    { key:'rawMic',       label:'Raw Mic',         desc:'Anti-cut', noSlider:true },
-    { key:'distortion',   label:'Distorted Sound', desc:'Heavy distortion', min:0, max:1, step:.01 },
-    { key:'bass',         label:'Bass Boost',      desc:'Deep voice', min:0, max:1, step:.01 },
-    { key:'echo',         label:'Echo',            desc:'Repeating echo', min:0, max:1, step:.01 },
-    { key:'reverb',       label:'Reverb',          desc:'Hall effect', min:0, max:1, step:.01 }
-  ];
+  const prefs = loadPrefs();
 
-  function buildBar() {
-    if (document.getElementById(BAR_ID)) return;
-    var wrap = document.createElement('div');
-    wrap.id = BAR_ID;
-    var style = document.createElement('style');
-    style.textContent = CSS;
-    wrap.appendChild(style);
-
-    var btn = document.createElement('button');
-    btn.className = 'tmg-btn';
-    btn.innerHTML = '<span class="tmg-dot"></span><span>TMG LOUD</span>';
-
-    var panel = document.createElement('div');
-    panel.className = 'tmg-panel';
-
-    var rafId = null;
-    var pendingPatch = {};
-    function flushPatch() {
-      rafId = null;
-      window.postMessage({ type: 'TMG_SETTINGS', settings: pendingPatch }, '*');
-      if (ext && ext.storage && ext.storage.local) ext.storage.local.set(pendingPatch);
-      pendingPatch = {};
-    }
-    function schedulePatch(key, val) {
-      pendingPatch[key] = val;
-      if (!rafId) rafId = requestAnimationFrame(flushPatch);
-    }
-
-    features.forEach(function (f) {
-      var ak = f.key + 'Active';
-      var lk = f.key + 'Level';
-      var card = document.createElement('div');
-      card.className = 'tmg-card';
-
-      var row = document.createElement('div');
-      row.className = 'tmg-row';
-      row.innerHTML = '<div><div class="tmg-name">' + f.label + '</div><div class="tmg-desc">' + f.desc + '</div></div>';
-
-      var tog = document.createElement('button');
-      tog.className = 'tmg-tog';
-      tog.textContent = 'OFF';
-      tog.addEventListener('click', function () {
-        var next = tog.dataset.on !== 'true';
-        tog.dataset.on = next ? 'true' : 'false';
-        tog.className = 'tmg-tog' + (next ? ' act' : '');
-        tog.textContent = next ? 'ON' : 'OFF';
-        schedulePatch(ak, next);
+  function syncEngine() {
+    if (typeof window.__TMG_SET_AUDIO__ === "function") {
+      window.__TMG_SET_AUDIO__({
+        micGain: prefs.micGain,
+        outputGain: prefs.outputGain,
+        compressorEnabled: prefs.compressorEnabled,
+        noiseGateEnabled: prefs.noiseGateEnabled,
+        muted: prefs.muted
       });
-      row.appendChild(tog);
-      card.appendChild(row);
+    }
+    savePrefs(prefs);
+  }
 
-      if (!f.noSlider) {
-        var srow = document.createElement('div');
-        srow.className = 'tmg-srow';
-        var slider = document.createElement('input');
-        slider.type = 'range';
-        slider.className = 'tmg-slider';
-        slider.min = f.min;
-        slider.max = f.max;
-        slider.step = f.step;
-        slider.value = DEFAULTS[lk];
+  function buildUi() {
+    if (!document.body) return;
 
-        var valSpan = document.createElement('span');
-        valSpan.className = 'tmg-val';
-        valSpan.textContent = f.key === 'loudMic' ? '×100' : String(DEFAULTS[lk]);
+    const existing = document.getElementById("tmg-audio-root");
+    if (existing) existing.remove();
 
-        slider.addEventListener('input', function () {
-          var v = parseFloat(slider.value) || 0;
-          if (f.key === 'loudMic') valSpan.textContent = '×' + Math.round(v * 100);
-          else if (f.key === 'outputVolume' || f.key === 'outputGain') valSpan.textContent = Math.round(v / 1000) + 'k';
-          else valSpan.textContent = Math.round(v * 100) + '%';
-          schedulePatch(lk, v);
-        }, { passive: true });
+    const root = document.createElement("div");
+    root.id = "tmg-audio-root";
+    root.innerHTML = `
+      <style>
+        #tmg-audio-root {
+          position: fixed;
+          right: 12px;
+          bottom: 84px;
+          z-index: 2147483647;
+          font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+          color: #f4f6fb;
+          user-select: none;
+        }
+        #tmg-fab {
+          width: 46px;
+          height: 46px;
+          border-radius: 999px;
+          border: 1px solid rgba(255,255,255,0.28);
+          background: rgba(20, 24, 34, 0.85);
+          backdrop-filter: blur(10px);
+          color: #fff;
+          font-size: 12px;
+          font-weight: 700;
+          letter-spacing: 0.5px;
+          box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+          cursor: pointer;
+        }
+        #tmg-card {
+          width: 248px;
+          padding: 12px;
+          border-radius: 16px;
+          border: 1px solid rgba(255,255,255,0.22);
+          background: rgba(15, 18, 27, 0.92);
+          backdrop-filter: blur(14px);
+          box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+          display: none;
+        }
+        #tmg-card.open { display: block; }
+        .tmg-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 10px;
+          font-size: 13px;
+          font-weight: 700;
+        }
+        .tmg-row {
+          margin-bottom: 10px;
+          font-size: 12px;
+        }
+        .tmg-row label {
+          display: flex;
+          justify-content: space-between;
+          margin-bottom: 4px;
+          color: #cbd5e1;
+        }
+        .tmg-row input[type="range"] {
+          width: 100%;
+          accent-color: #60a5fa;
+        }
+        .tmg-toggles {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+          margin-bottom: 8px;
+        }
+        .tmg-btn {
+          padding: 7px 8px;
+          border-radius: 10px;
+          border: 1px solid rgba(255,255,255,0.18);
+          background: rgba(255,255,255,0.08);
+          color: #f8fafc;
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .tmg-btn.active {
+          background: rgba(59, 130, 246, 0.35);
+          border-color: rgba(147, 197, 253, 0.7);
+        }
+        .tmg-btn.danger.active {
+          background: rgba(239, 68, 68, 0.38);
+          border-color: rgba(252, 165, 165, 0.75);
+        }
+        .tmg-mini-close {
+          border: none;
+          background: transparent;
+          color: #94a3b8;
+          font-size: 15px;
+          cursor: pointer;
+        }
+      </style>
+      <button id="tmg-fab" type="button" title="TMG Audio">MIC</button>
+      <div id="tmg-card">
+        <div class="tmg-head">
+          <span>TMG Audio Boost</span>
+          <button id="tmg-close" class="tmg-mini-close" type="button">✕</button>
+        </div>
+        <div class="tmg-row">
+          <label><span>Mic Gain</span><span id="tmg-mic-val"></span></label>
+          <input id="tmg-mic-range" type="range" min="0.5" max="4.0" step="0.1" />
+        </div>
+        <div class="tmg-row">
+          <label><span>Output Gain</span><span id="tmg-out-val"></span></label>
+          <input id="tmg-out-range" type="range" min="0.5" max="3.0" step="0.1" />
+        </div>
+        <div class="tmg-toggles">
+          <button id="tmg-comp" class="tmg-btn" type="button">Compressor</button>
+          <button id="tmg-gate" class="tmg-btn" type="button">Noise Suppr.</button>
+        </div>
+        <div class="tmg-toggles">
+          <button id="tmg-mute" class="tmg-btn danger" type="button">Mute All</button>
+          <button id="tmg-reset" class="tmg-btn" type="button">Reset</button>
+        </div>
+      </div>
+    `;
 
-        srow.appendChild(slider);
-        srow.appendChild(valSpan);
-        card.appendChild(srow);
+    document.body.appendChild(root);
+
+    const fab = root.querySelector("#tmg-fab");
+    const card = root.querySelector("#tmg-card");
+    const closeBtn = root.querySelector("#tmg-close");
+    const micRange = root.querySelector("#tmg-mic-range");
+    const outRange = root.querySelector("#tmg-out-range");
+    const micVal = root.querySelector("#tmg-mic-val");
+    const outVal = root.querySelector("#tmg-out-val");
+    const compBtn = root.querySelector("#tmg-comp");
+    const gateBtn = root.querySelector("#tmg-gate");
+    const muteBtn = root.querySelector("#tmg-mute");
+    const resetBtn = root.querySelector("#tmg-reset");
+
+    function render() {
+      micRange.value = String(prefs.micGain);
+      outRange.value = String(prefs.outputGain);
+      micVal.textContent = `${prefs.micGain.toFixed(1)}x`;
+      outVal.textContent = `${prefs.outputGain.toFixed(1)}x`;
+
+      compBtn.classList.toggle("active", prefs.compressorEnabled);
+      gateBtn.classList.toggle("active", prefs.noiseGateEnabled);
+      muteBtn.classList.toggle("active", prefs.muted);
+      muteBtn.textContent = prefs.muted ? "Unmute" : "Mute All";
+
+      if (prefs.minimized) {
+        card.classList.remove("open");
+        fab.style.display = "block";
+      } else {
+        card.classList.add("open");
+        fab.style.display = "none";
       }
-      panel.appendChild(card);
+    }
+
+    fab.addEventListener("click", () => {
+      prefs.minimized = false;
+      render();
+      savePrefs(prefs);
     });
 
-    var open = false;
-    btn.addEventListener('click', function () {
-      open = !open;
-      panel.style.display = open ? 'block' : 'none';
+    closeBtn.addEventListener("click", () => {
+      prefs.minimized = true;
+      render();
+      savePrefs(prefs);
     });
 
-    wrap.appendChild(btn);
-    wrap.appendChild(panel);
-    document.body.appendChild(wrap);
+    micRange.addEventListener("input", () => {
+      prefs.micGain = Number(micRange.value);
+      render();
+      syncEngine();
+    });
+
+    outRange.addEventListener("input", () => {
+      prefs.outputGain = Number(outRange.value);
+      render();
+      syncEngine();
+    });
+
+    compBtn.addEventListener("click", () => {
+      prefs.compressorEnabled = !prefs.compressorEnabled;
+      render();
+      syncEngine();
+    });
+
+    gateBtn.addEventListener("click", () => {
+      prefs.noiseGateEnabled = !prefs.noiseGateEnabled;
+      render();
+      syncEngine();
+    });
+
+    muteBtn.addEventListener("click", () => {
+      prefs.muted = !prefs.muted;
+      render();
+      syncEngine();
+    });
+
+    resetBtn.addEventListener("click", () => {
+      Object.assign(prefs, defaults, { minimized: false });
+      render();
+      syncEngine();
+    });
+
+    render();
+    syncEngine();
   }
 
-  if (document.body) buildBar();
-  else document.addEventListener('DOMContentLoaded', buildBar);
+  window.setTmgMicGain = (value) => {
+    prefs.micGain = Number(value) || defaults.micGain;
+    syncEngine();
+    const micRange = document.getElementById("tmg-mic-range");
+    const micVal = document.getElementById("tmg-mic-val");
+    if (micRange) micRange.value = String(prefs.micGain);
+    if (micVal) micVal.textContent = `${prefs.micGain.toFixed(1)}x`;
+  };
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", buildUi, { once: true });
+  } else {
+    buildUi();
+  }
 })();
