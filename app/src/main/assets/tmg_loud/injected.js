@@ -2,23 +2,10 @@
   if (window.__TMG_AUDIO_ENGINE__) return;
 
   const PRESETS = {
-    normal:     { highpass: 85,   lowpass: 18000, ringHz: 0,   feedback: 0.35 },
-    deep:       { highpass: 55,   lowpass: 2200,  ringHz: 0,   feedback: 0.35 },
-    chip:       { highpass: 260,  lowpass: 11000, ringHz: 0,   feedback: 0.30 },
-    robot:      { highpass: 160,  lowpass: 4200,  ringHz: 55,  feedback: 0.45 },
-    demon:      { highpass: 40,   lowpass: 1900,  ringHz: 28,  feedback: 0.55 },
-    god:        { highpass: 95,   lowpass: 14000, ringHz: 0,   feedback: 0.60 },
-    alien:      { highpass: 320,  lowpass: 8500,  ringHz: 190, feedback: 0.48 },
-    radio:      { highpass: 420,  lowpass: 3100,  ringHz: 0,   feedback: 0.22 },
-    megaphone:  { highpass: 340,  lowpass: 4800,  ringHz: 18,  feedback: 0.40 },
-    cave:       { highpass: 65,   lowpass: 5200,  ringHz: 0,   feedback: 0.72 },
-    ghost:      { highpass: 220,  lowpass: 7200,  ringHz: 115, feedback: 0.68 },
-    cyber:      { highpass: 280,  lowpass: 9500,  ringHz: 310, feedback: 0.45 },
-    underwater: { highpass: 30,   lowpass: 950,   ringHz: 14,  feedback: 0.58 },
-    sith:       { highpass: 48,   lowpass: 1700,  ringHz: 36,  feedback: 0.50 },
-    anime:      { highpass: 380,  lowpass: 13500, ringHz: 0,   feedback: 0.25 },
-    telephone:  { highpass: 520,  lowpass: 2700,  ringHz: 0,   feedback: 0.18 },
-    helium:     { highpass: 460,  lowpass: 15000, ringHz: 0,   feedback: 0.28 }
+    normal: { highpass: 85,  lowpass: 18000, ringHz: 0,   feedback: 0.35 },
+    god:    { highpass: 95,  lowpass: 14000, ringHz: 0,   feedback: 0.60 },
+    demon:  { highpass: 40,  lowpass: 1900,  ringHz: 28,  feedback: 0.55 },
+    alien:  { highpass: 320, lowpass: 8500,  ringHz: 190, feedback: 0.48 }
   };
 
   const state = {
@@ -27,7 +14,7 @@
     loudMic: true,
     loudMicLevel: 1.0,
     reverbEnabled: true,
-    reverbLevel: 750, // 1000x scaled
+    reverbLevel: 750,
     echoEnabled: true,
     echoLevel: 0.55,
     echoDelaySec: 0.28,
@@ -54,15 +41,14 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 3.2, decay = 1.9) {
+  function createImpulseResponse(ctx, seconds = 2.0, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        const env = Math.pow(1 - i / len, decay);
-        data[i] = (Math.random() * 2 - 1) * env * 12;
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 6;
       }
     }
     return impulse;
@@ -99,7 +85,7 @@
     const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
     const micVal = state.muted ? 0 : state.micGain * loudMult;
     const outVal = state.muted ? 0 : state.outputVolume;
-    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 1000;
+    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 500;
     const echoVal = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     const dryVal = state.muted ? 0 : 1.0;
 
@@ -164,11 +150,11 @@
         }
 
         const convolver = ctx.createConvolver();
-        convolver.buffer = createImpulseResponse(ctx, 3.2, 1.9);
+        convolver.buffer = createImpulseResponse(ctx, 2.0, 2.2);
         const revGain = ctx.createGain();
-        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 1000;
+        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 500;
 
-        const echoDelay = ctx.createDelay(2.0);
+        const echoDelay = ctx.createDelay(1.5);
         echoDelay.delayTime.value = state.echoDelaySec;
         const echoFeedback = ctx.createGain();
         echoFeedback.gain.value = preset.feedback;
