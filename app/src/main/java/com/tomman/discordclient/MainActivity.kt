@@ -1,8 +1,7 @@
 package com.tomman.discordclient
 
-import android.animation.ValueAnimator
-import android.annotation.SuppressLint
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -20,7 +19,6 @@ import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AlphaAnimation
 import android.view.animation.Animation
-import android.view.animation.LinearInterpolator
 import android.webkit.*
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,20 +33,6 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private data class AudioPreset(
-        val label: String,
-        val outputVolume: Double,
-        val micGain: Double,
-        val loudMic: Boolean,
-        val loudMicLevel: Float,
-        val reverbEnabled: Boolean,
-        val reverbLevel: Float,
-        val echoEnabled: Boolean,
-        val echoLevel: Float,
-        val echoDelaySec: Float,
-        val voiceChanger: String
-    )
-
     private val keyAuthApiUrl = "https://keyauth.win/api/1.3/"
     private val keyAuthName = "Saibanny323's Application"
     private val keyAuthOwnerId = "FjLydCYb6G"
@@ -60,23 +44,22 @@ class MainActivity : AppCompatActivity() {
 
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
-    private var tmgSetsView: ScrollView? = null
-    private var pulseBar: View? = null
-    private var pulseAnimator: ValueAnimator? = null
+    private var floatingMicBtn: Button? = null
+    private var micSheetPanel: ScrollView? = null
 
-    private var section = 0 // 0 = Discord, 1 = TMG SETS
     private var discordSub = 0 // 0 = Tab 1, 1 = Tab 2
+    private var sheetOpen = false
 
-    private var outputVolume: Double = 20000000000.0
-    private var micGain: Double = 5000000.0
+    private var outputVolume: Double = 2e10
+    private var micGain: Double = 5e6
     private var loudMic = true
     private var loudMicLevel = 1.0f
     private var reverbEnabled = true
-    private var reverbLevel = 750.0f // 1000x scaled (0..1000)
+    private var reverbLevel = 750f
     private var echoEnabled = true
     private var echoLevel = 0.55f
     private var echoDelaySec = 0.28f
-    private var voiceChanger = "normal"
+    private var voiceChanger = "normal" // normal | god | demon | alien
     private var muted = false
 
     private var injectedJsCode = ""
@@ -85,32 +68,11 @@ class MainActivity : AppCompatActivity() {
     private var lastPushMs = 0L
     private val pendingPush = Runnable { pushAudioConfigNow() }
 
-    private val presets = listOf(
-        AudioPreset("🎛️ Clean", 2e9, 1.2e6, false, 0.4f, true, 250f, false, 0f, 0.18f, "normal"),
-        AudioPreset("🔥 Full Max", 2e10, 5e7, true, 1.0f, true, 1000f, true, 0.75f, 0.32f, "megaphone"),
-        AudioPreset("👹 Demon", 1.4e10, 1.2e7, true, 0.9f, true, 950f, true, 0.7f, 0.42f, "demon"),
-        AudioPreset("📡 Radio", 1e10, 6e6, true, 0.75f, false, 0f, true, 0.35f, 0.12f, "radio"),
-        AudioPreset("🌊 Echo Hall", 1.6e10, 8e6, true, 0.8f, true, 1000f, true, 0.9f, 0.65f, "cave")
-    )
-
     private val voices = listOf(
-        "normal" to "🎙️ Normal",
-        "deep" to "🔉 Deep",
-        "chip" to "🐿️ Chipmunk",
-        "robot" to "🤖 Robot",
-        "demon" to "👹 Demon",
         "god" to "⚡ God",
+        "demon" to "👹 Demon",
         "alien" to "👾 Alien",
-        "radio" to "📡 Radio",
-        "megaphone" to "📣 Megaphone",
-        "cave" to "🕳️ Cave",
-        "ghost" to "👻 Ghost",
-        "cyber" to "🧬 Cyber",
-        "underwater" to "🫧 Underwater",
-        "sith" to "🔴 Sith",
-        "anime" to "✨ Anime",
-        "telephone" to "☎️ Telephone",
-        "helium" to "🎈 Helium"
+        "normal" to "🎙️ Normal"
     )
 
     private val mediaPermissionLauncher =
@@ -150,7 +112,7 @@ class MainActivity : AppCompatActivity() {
 
         keyBox?.alpha = 0f
         val fadeIn = AlphaAnimation(0f, 1f).apply {
-            duration = 550
+            duration = 450
             interpolator = AccelerateDecelerateInterpolator()
             fillAfter = true
         }
@@ -158,8 +120,8 @@ class MainActivity : AppCompatActivity() {
         sub?.startAnimation(fadeIn)
 
         mainHandler.postDelayed({
-            keyBox?.animate()?.alpha(1f)?.setDuration(350)?.start()
-        }, 600)
+            keyBox?.animate()?.alpha(1f)?.setDuration(300)?.start()
+        }, 500)
     }
 
     private fun setupKeyGate() {
@@ -265,26 +227,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun hideFloatingMicButtons() {
-        listOf("fabMic", "micFab", "floatingMic", "btnFloatingMic", "micOverlayBtn").forEach { name ->
-            val id = resources.getIdentifier(name, "id", packageName)
-            if (id != 0) findViewById<View?>(id)?.visibility = View.GONE
-        }
-    }
-
     private fun unlockApp() {
         val gate = findViewById<View>(R.id.keyGateOverlay)
         val main = findViewById<View>(R.id.mainAppContainer)
 
-        hideFloatingMicButtons()
         main.visibility = View.VISIBLE
-        setupTabsAndButtons()
+        hideBottomButtons()
+        setupSubTabs()
         ensureDiscord1()
         ensureDiscord2()
-        updateUiAndViews()
+        ensureFloatingMicButton()
+        updateDiscordVisibility()
 
         val fadeOut = AlphaAnimation(1f, 0f).apply {
-            duration = 300
+            duration = 250
             setAnimationListener(object : Animation.AnimationListener {
                 override fun onAnimationStart(animation: Animation?) {}
                 override fun onAnimationRepeat(animation: Animation?) {}
@@ -294,6 +250,249 @@ class MainActivity : AppCompatActivity() {
             })
         }
         gate.startAnimation(fadeOut)
+    }
+
+    private fun hideBottomButtons() {
+        findViewById<View?>(R.id.navDiscord)?.visibility = View.GONE
+        findViewById<View?>(R.id.navWhatsApp)?.visibility = View.GONE
+        listOf("bottomBar", "navBar", "bottomNav").forEach { name ->
+            val id = resources.getIdentifier(name, "id", packageName)
+            if (id != 0) findViewById<View?>(id)?.visibility = View.GONE
+        }
+    }
+
+    private fun setupSubTabs() {
+        val subBar = findViewById<View?>(R.id.discordSubTabs)
+        subBar?.visibility = View.VISIBLE
+        findViewById<Button?>(R.id.btnAcc1)?.setOnClickListener {
+            discordSub = 0
+            updateDiscordVisibility()
+        }
+        findViewById<Button?>(R.id.btnAcc2)?.setOnClickListener {
+            discordSub = 1
+            updateDiscordVisibility()
+        }
+    }
+
+    private fun updateDiscordVisibility() {
+        val btnAcc1 = findViewById<Button?>(R.id.btnAcc1)
+        val btnAcc2 = findViewById<Button?>(R.id.btnAcc2)
+        if (discordSub == 0) {
+            btnAcc1?.setBackgroundResource(R.drawable.glass_btn_active)
+            btnAcc2?.setBackgroundResource(R.drawable.glass_btn_idle)
+            ensureDiscord1().visibility = View.VISIBLE
+            discordAcc2?.visibility = View.GONE
+        } else {
+            btnAcc1?.setBackgroundResource(R.drawable.glass_btn_idle)
+            btnAcc2?.setBackgroundResource(R.drawable.glass_btn_active)
+            ensureDiscord2().visibility = View.VISIBLE
+            discordAcc1?.visibility = View.GONE
+        }
+    }
+
+    private fun pillDrawable(active: Boolean): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = 999f
+        setColor(if (active) Color.parseColor("#6B1118") else Color.parseColor("#CC120A0C"))
+        setStroke(2, if (active) Color.parseColor("#FF453A") else Color.parseColor("#66FF453A"))
+    }
+
+    private fun ensureFloatingMicButton() {
+        if (floatingMicBtn != null) return
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+        val btn = Button(this).apply {
+            text = "MIC"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = pillDrawable(active = false)
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                topMargin = 16
+                marginEnd = 16
+            }
+            layoutParams = lp
+            setPadding(28, 12, 28, 12)
+            setOnClickListener {
+                setupAudio()
+                ensureMediaPermissions()
+                toggleMicSheet()
+            }
+        }
+        holder.addView(btn)
+        floatingMicBtn = btn
+    }
+
+    private fun toggleMicSheet() {
+        sheetOpen = !sheetOpen
+        floatingMicBtn?.background = pillDrawable(active = sheetOpen)
+        val panel = ensureMicSheetPanel()
+        panel.visibility = if (sheetOpen) View.VISIBLE else View.GONE
+        if (sheetOpen) scheduleAudioPush(force = true)
+    }
+
+    private fun ensureMicSheetPanel(): ScrollView {
+        micSheetPanel?.let { return it }
+        val holder = findViewById<FrameLayout>(R.id.webContainer)
+
+        val scroll = ScrollView(this).apply {
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 28f
+                setColor(Color.parseColor("#F0100709"))
+                setStroke(2, Color.parseColor("#88FF453A"))
+            }
+            val lp = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.BOTTOM
+                setMargins(18, 120, 18, 18)
+            }
+            layoutParams = lp
+        }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 18, 20, 24)
+        }
+
+        fun addSlider(label: String, maxP: Int, initialP: Int, onSet: (Int) -> Unit) {
+            val tv = TextView(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setPadding(0, 8, 0, 2)
+            }
+            val sb = SeekBar(this).apply {
+                max = maxP
+                progress = initialP.coerceIn(0, maxP)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        onSet(progress)
+                        scheduleAudioPush(force = false)
+                    }
+                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+                })
+            }
+            root.addView(tv)
+            root.addView(sb)
+        }
+
+        fun addSwitch(label: String, checked: Boolean, onSet: (Boolean) -> Unit) {
+            val sw = Switch(this).apply {
+                text = label
+                isChecked = checked
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setPadding(0, 8, 0, 6)
+                setOnCheckedChangeListener { _, isChecked ->
+                    onSet(isChecked)
+                    scheduleAudioPush(force = true)
+                }
+            }
+            root.addView(sw)
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "MIC CONTROLS"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val btnClose = Button(this).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            background = pillDrawable(active = true)
+            setOnClickListener { toggleMicSheet() }
+        }
+        topRow.addView(title)
+        topRow.addView(btnClose)
+        root.addView(topRow)
+
+        addSlider("🔊 Output", 1000, 1000) { p -> outputVolume = p * 20000000.0 }
+        addSlider("🎙️ Mic Gain", 1000, 100) { p -> micGain = p * 50000.0 }
+        addSwitch("⚡ Loud Mic", loudMic) { loudMic = it }
+        addSlider("⚡ Loud Level", 100, (loudMicLevel * 100).toInt()) { p -> loudMicLevel = p / 100f }
+        addSwitch("🌊 Reverb", reverbEnabled) { reverbEnabled = it }
+        addSlider("🌊 Reverb", 1000, reverbLevel.toInt()) { p -> reverbLevel = p.toFloat() }
+        addSwitch("🔁 Echo", echoEnabled) { echoEnabled = it }
+        addSlider("🔁 Echo", 100, (echoLevel * 100).toInt()) { p -> echoLevel = p / 100f }
+        addSlider("⏱️ Echo Delay", 1200, (echoDelaySec * 1000).toInt()) { p -> echoDelaySec = (p / 1000f).coerceAtLeast(0.05f) }
+
+        val voiceRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 10
+            }
+            layoutParams = lp
+        }
+        val voiceBtns = mutableListOf<Pair<String, Button>>()
+        voices.forEach { (key, label) ->
+            val b = Button(this).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                background = pillDrawable(active = voiceChanger == key)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = 4
+                }
+                setOnClickListener {
+                    voiceChanger = key
+                    voiceBtns.forEach { (k, btn) -> btn.background = pillDrawable(active = k == voiceChanger) }
+                    scheduleAudioPush(force = true)
+                }
+            }
+            voiceBtns.add(key to b)
+            voiceRow.addView(b)
+        }
+        root.addView(voiceRow)
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 10
+            }
+            layoutParams = lp
+        }
+        val btnMute = Button(this).apply {
+            text = if (muted) "Unmute" else "Mute"
+            setTextColor(Color.WHITE)
+            background = pillDrawable(active = muted)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+            setOnClickListener {
+                muted = !muted
+                text = if (muted) "Unmute" else "Mute"
+                background = pillDrawable(active = muted)
+                scheduleAudioPush(force = true)
+            }
+        }
+        val btnSync = Button(this).apply {
+            text = "Sync Both"
+            setTextColor(Color.WHITE)
+            background = pillDrawable(active = true)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 6 }
+            setOnClickListener {
+                listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
+                scheduleAudioPush(force = true)
+            }
+        }
+        actionRow.addView(btnMute)
+        actionRow.addView(btnSync)
+        root.addView(actionRow)
+
+        scroll.addView(root)
+        holder.addView(scroll)
+        micSheetPanel = scroll
+        return scroll
     }
 
     private fun loadAssetsOnce() {
@@ -309,396 +508,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun redGlass(active: Boolean, radius: Float = 24f): GradientDrawable =
-        GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = radius
-            setColor(if (active) Color.parseColor("#5C1118") else Color.parseColor("#180A0D"))
-            setStroke(
-                if (active) 3 else 2,
-                if (active) Color.parseColor("#FF3B30") else Color.parseColor("#66FF3B30")
-            )
-        }
-
-    private fun setupTabsAndButtons() {
-        val navDiscord = findViewById<View?>(R.id.navDiscord)
-        if (navDiscord != null) {
-            navDiscord.visibility = View.VISIBLE
-            if (navDiscord is TextView) {
-                navDiscord.text = "💬 DISCORD"
-                navDiscord.setTextColor(Color.WHITE)
-                navDiscord.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
-            }
-            navDiscord.setOnClickListener {
-                section = 0
-                updateUiAndViews()
-            }
-        }
-
-        val navSets = findViewById<View>(R.id.navWhatsApp)
-        if (navSets is TextView) {
-            navSets.text = "⚙️ TMG SETS"
-            navSets.setTextColor(Color.WHITE)
-            navSets.setCompoundDrawablesWithIntrinsicBounds(0, 0, 0, 0)
-        }
-        navSets.setOnClickListener {
-            section = 1
-            setupAudio()
-            ensureMediaPermissions()
-            updateUiAndViews()
-        }
-
-        findViewById<Button>(R.id.btnAcc1).setOnClickListener {
-            section = 0
-            discordSub = 0
-            updateUiAndViews()
-        }
-        findViewById<Button>(R.id.btnAcc2).setOnClickListener {
-            section = 0
-            discordSub = 1
-            updateUiAndViews()
-        }
-    }
-
-    private fun updateUiAndViews() {
-        val subBar = findViewById<View>(R.id.discordSubTabs)
-        val navDiscord = findViewById<View?>(R.id.navDiscord)
-        val navSets = findViewById<View>(R.id.navWhatsApp)
-        val btnAcc1 = findViewById<Button>(R.id.btnAcc1)
-        val btnAcc2 = findViewById<Button>(R.id.btnAcc2)
-
-        hideFloatingMicButtons()
-
-        if (section == 0) {
-            subBar.visibility = View.VISIBLE
-            navDiscord?.background = redGlass(active = true, radius = 999f)
-            navSets.background = redGlass(active = false, radius = 999f)
-
-            if (discordSub == 0) {
-                btnAcc1.setBackgroundResource(R.drawable.glass_btn_active)
-                btnAcc2.setBackgroundResource(R.drawable.glass_btn_idle)
-                ensureDiscord1().visibility = View.VISIBLE
-                discordAcc2?.visibility = View.GONE
-            } else {
-                btnAcc1.setBackgroundResource(R.drawable.glass_btn_idle)
-                btnAcc2.setBackgroundResource(R.drawable.glass_btn_active)
-                ensureDiscord2().visibility = View.VISIBLE
-                discordAcc1?.visibility = View.GONE
-            }
-            tmgSetsView?.visibility = View.GONE
-            stopPulseAnimation()
-        } else {
-            subBar.visibility = View.GONE
-            navDiscord?.background = redGlass(active = false, radius = 999f)
-            navSets.background = redGlass(active = true, radius = 999f)
-
-            discordAcc1?.visibility = View.GONE
-            discordAcc2?.visibility = View.GONE
-            ensureTmgSetsPage().visibility = View.VISIBLE
-            startPulseAnimation()
-        }
-    }
-
-    private fun startPulseAnimation() {
-        val bar = pulseBar ?: return
-        if (pulseAnimator?.isRunning == true) return
-        pulseAnimator = ValueAnimator.ofFloat(0.2f, 1.0f, 0.35f, 0.95f, 0.2f).apply {
-            duration = 1800L
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = LinearInterpolator()
-            addUpdateListener { va ->
-                val v = va.animatedValue as Float
-                bar.scaleX = v
-                bar.alpha = 0.45f + v * 0.55f
-            }
-            start()
-        }
-    }
-
-    private fun stopPulseAnimation() {
-        pulseAnimator?.cancel()
-        pulseAnimator = null
-    }
-
-    private fun ensureTmgSetsPage(): ScrollView {
-        tmgSetsView?.let { return it }
-        val holder = findViewById<FrameLayout>(R.id.webContainer)
-
-        val scroll = ScrollView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(Color.parseColor("#090406"))
-        }
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(22, 22, 22, 68)
-        }
-
-        // Top bar with Back to Discord button + animated red/black bar
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = redGlass(active = true, radius = 26f)
-            setPadding(18, 14, 18, 14)
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 14 }
-            layoutParams = lp
-        }
-        val btnBack = Button(this).apply {
-            text = "← DISCORD"
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            background = redGlass(active = false, radius = 20f)
-            setPadding(22, 10, 22, 10)
-            setOnClickListener {
-                section = 0
-                updateUiAndViews()
-            }
-        }
-        val tvHeader = TextView(this).apply {
-            text = "  ⚙️ TMG SETS"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-        }
-        topBar.addView(btnBack)
-        topBar.addView(tvHeader)
-        root.addView(topBar)
-
-        val pulseTrack = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 8).apply {
-                bottomMargin = 18
-            }
-            setBackgroundColor(Color.parseColor("#33FF3B30"))
-        }
-        val pulseFill = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setBackgroundColor(Color.parseColor("#FF3B30"))
-        }
-        pulseTrack.addView(pulseFill)
-        pulseBar = pulseFill
-        root.addView(pulseTrack)
-
-        val sliderUpdaters = mutableListOf<() -> Unit>()
-        val switchUpdaters = mutableListOf<() -> Unit>()
-
-        fun sectionTitle(t: String) = TextView(this).apply {
-            text = t
-            setTextColor(Color.parseColor("#FFB4AE"))
-            textSize = 14f
-            setPadding(6, 12, 6, 8)
-        }
-
-        fun makeSliderCard(iconName: String, maxP: Int, initialP: Int, onSet: (Int) -> Unit): LinearLayout {
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                background = redGlass(active = false, radius = 24f)
-                setPadding(20, 14, 20, 14)
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 12 }
-                layoutParams = lp
-            }
-            val tv = TextView(this).apply {
-                text = iconName
-                setTextColor(Color.WHITE)
-                textSize = 15f
-            }
-            val sb = SeekBar(this).apply {
-                max = maxP
-                progress = initialP.coerceIn(0, maxP)
-                setPadding(0, 12, 0, 2)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                        onSet(progress)
-                        scheduleAudioPush(force = false)
-                    }
-                    override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-                    override fun onStopTrackingTouch(seekBar: SeekBar?) {}
-                })
-            }
-            sliderUpdaters.add {
-                val p = when (iconName) {
-                    "🔊 Output" -> (outputVolume / 20000000.0).toInt().coerceIn(0, maxP)
-                    "🎙️ Mic Gain" -> (micGain / 50000.0).toInt().coerceIn(0, maxP)
-                    "⚡ Loud Mic" -> (loudMicLevel * 100).toInt().coerceIn(0, maxP)
-                    "🌊 Reverb (1000x)" -> reverbLevel.toInt().coerceIn(0, maxP)
-                    "🔁 Echo" -> (echoLevel * 100).toInt().coerceIn(0, maxP)
-                    "⏱️ Echo Delay" -> (echoDelaySec * 1000).toInt().coerceIn(0, maxP)
-                    else -> sb.progress
-                }
-                sb.progress = p
-                onSet(p)
-            }
-            box.addView(tv)
-            box.addView(sb)
-            return box
-        }
-
-        fun makeSwitchCard(title: String, getter: () -> Boolean, setter: (Boolean) -> Unit): Switch {
-            val sw = Switch(this).apply {
-                text = title
-                isChecked = getter()
-                setTextColor(Color.WHITE)
-                textSize = 15f
-                background = redGlass(active = getter(), radius = 24f)
-                setPadding(22, 16, 22, 16)
-                val lp = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 10 }
-                layoutParams = lp
-                setOnCheckedChangeListener { _, isChecked ->
-                    setter(isChecked)
-                    background = redGlass(active = isChecked, radius = 24f)
-                    scheduleAudioPush(force = true)
-                }
-            }
-            switchUpdaters.add {
-                val v = getter()
-                sw.isChecked = v
-                sw.background = redGlass(active = v, radius = 24f)
-            }
-            return sw
-        }
-
-        // Presets
-        root.addView(sectionTitle("📦 PRESETS"))
-        val presetGrid = GridLayout(this).apply {
-            columnCount = 2
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        presets.forEach { pr ->
-            val b = Button(this).apply {
-                text = pr.label
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                minHeight = 104
-                background = redGlass(active = false, radius = 22f)
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(6, 6, 6, 6)
-                }
-                setOnClickListener {
-                    outputVolume = pr.outputVolume
-                    micGain = pr.micGain
-                    loudMic = pr.loudMic
-                    loudMicLevel = pr.loudMicLevel
-                    reverbEnabled = pr.reverbEnabled
-                    reverbLevel = pr.reverbLevel
-                    echoEnabled = pr.echoEnabled
-                    echoLevel = pr.echoLevel
-                    echoDelaySec = pr.echoDelaySec
-                    voiceChanger = pr.voiceChanger
-                    sliderUpdaters.forEach { it() }
-                    switchUpdaters.forEach { it() }
-                    scheduleAudioPush(force = true)
-                }
-            }
-            presetGrid.addView(b)
-        }
-        root.addView(presetGrid)
-
-        // Sliders & toggles (no raw values shown)
-        root.addView(sectionTitle("🎚️ CONTROLS"))
-        root.addView(makeSliderCard("🔊 Output", 1000, 1000) { p -> outputVolume = p * 20000000.0 })
-        root.addView(makeSliderCard("🎙️ Mic Gain", 1000, 100) { p -> micGain = p * 50000.0 })
-        root.addView(makeSwitchCard("⚡ Loud Boost", { loudMic }, { loudMic = it }))
-        root.addView(makeSliderCard("⚡ Loud Mic", 100, 100) { p -> loudMicLevel = p / 100f })
-        root.addView(makeSwitchCard("🌊 Reverb Toggle", { reverbEnabled }, { reverbEnabled = it }))
-        root.addView(makeSliderCard("🌊 Reverb (1000x)", 1000, 750) { p -> reverbLevel = p.toFloat() })
-        root.addView(makeSwitchCard("🔁 Echo Toggle", { echoEnabled }, { echoEnabled = it }))
-        root.addView(makeSliderCard("🔁 Echo", 100, 55) { p -> echoLevel = p / 100f })
-        root.addView(makeSliderCard("⏱️ Echo Delay", 1200, 280) { p -> echoDelaySec = (p / 1000f).coerceAtLeast(0.05f) })
-
-        // Mute & Sync
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = 8
-                bottomMargin = 14
-            }
-            layoutParams = lp
-        }
-        val btnMute = Button(this).apply {
-            text = if (muted) "🔇 UNMUTE" else "🔈 MUTE"
-            setTextColor(Color.WHITE)
-            minHeight = 112
-            background = redGlass(active = muted, radius = 22f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 8 }
-            setOnClickListener {
-                muted = !muted
-                text = if (muted) "🔇 UNMUTE" else "🔈 MUTE"
-                background = redGlass(active = muted, radius = 22f)
-                scheduleAudioPush(force = true)
-            }
-        }
-        val btnSync = Button(this).apply {
-            text = "🔄 SYNC TABS"
-            setTextColor(Color.WHITE)
-            minHeight = 112
-            background = redGlass(active = true, radius = 22f)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 8 }
-            setOnClickListener {
-                listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
-                scheduleAudioPush(force = true)
-            }
-        }
-        actionRow.addView(btnMute)
-        actionRow.addView(btnSync)
-        root.addView(actionRow)
-
-        // Voices
-        root.addView(sectionTitle("🎭 VOICE CHANGERS"))
-        val voiceGrid = GridLayout(this).apply {
-            columnCount = 2
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        val voiceButtons = mutableListOf<Pair<String, Button>>()
-        voices.forEach { (key, title) ->
-            val b = Button(this).apply {
-                text = title
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                minHeight = 104
-                background = redGlass(active = voiceChanger == key, radius = 22f)
-                layoutParams = GridLayout.LayoutParams().apply {
-                    width = 0
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(6, 6, 6, 6)
-                }
-                setOnClickListener {
-                    voiceChanger = key
-                    voiceButtons.forEach { (k, btn) ->
-                        btn.background = redGlass(active = k == voiceChanger, radius = 22f)
-                    }
-                    scheduleAudioPush(force = true)
-                }
-            }
-            voiceButtons.add(key to b)
-            voiceGrid.addView(b)
-        }
-        root.addView(voiceGrid)
-
-        scroll.addView(root)
-        holder.addView(scroll)
-        tmgSetsView = scroll
-        return scroll
-    }
-
     private fun scheduleAudioPush(force: Boolean) {
         mainHandler.removeCallbacks(pendingPush)
         val now = System.currentTimeMillis()
-        if (force || now - lastPushMs > 110L) {
+        if (force || now - lastPushMs > 180L) {
             pushAudioConfigNow()
         } else {
-            mainHandler.postDelayed(pendingPush, 120L)
+            mainHandler.postDelayed(pendingPush, 190L)
         }
     }
 
@@ -836,7 +652,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        stopPulseAnimation()
         mainHandler.removeCallbacksAndMessages(null)
         listOfNotNull(discordAcc1, discordAcc2).forEach {
             it.stopLoading()
