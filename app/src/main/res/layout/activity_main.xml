@@ -26,7 +26,7 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_active"
-                android:text="Tab 1"
+                android:text="TAB 1"
                 android:textColor="#FFFFFF" />
 
             <Button
@@ -36,7 +36,7 @@
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/glass_btn_idle"
-                android:text="Tab 2"
+                android:text="TAB 2"
                 android:textColor="#FFFFFF" />
         </LinearLayout>
 
@@ -95,21 +95,22 @@
                 android:id="@+id/welcomeTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
+                android:layout_marginBottom="18dp"
                 android:fontFamily="sans-serif-black"
-                android:letterSpacing="0.06"
-                android:text="Thoman Gang"
+                android:letterSpacing="0.16"
+                android:text="TOMMAN GANG"
+                android:textAllCaps="true"
                 android:textColor="#FFFFFF"
-                android:textSize="30sp" />
+                android:textSize="34sp" />
 
             <ImageView
                 android:id="@+id/imgAppLogo"
-                android:layout_width="200dp"
-                android:layout_height="200dp"
+                android:layout_width="220dp"
+                android:layout_height="220dp"
                 android:layout_marginBottom="22dp"
                 android:background="@drawable/glass_btn_idle"
-                android:contentDescription="Thoman Gang Logo"
-                android:padding="8dp"
+                android:contentDescription="TOMMAN GANG"
+                android:padding="6dp"
                 android:scaleType="centerCrop"
                 android:src="@drawable/tmg_logo" />
 
@@ -132,7 +133,7 @@
                 android:layout_height="54dp"
                 android:background="@drawable/glass_btn_active"
                 android:fontFamily="sans-serif-bold"
-                android:text="Login"
+                android:text="LOGIN"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
 
@@ -151,10 +152,10 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
                 android:fontFamily="sans-serif-medium"
-                android:letterSpacing="0.04"
-                android:text="Developed by Rapper"
+                android:letterSpacing="0.08"
+                android:text="DEVELOPED BY RAPPER"
                 android:textColor="#93C5FD"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
         </LinearLayout>
     </FrameLayout>
 
