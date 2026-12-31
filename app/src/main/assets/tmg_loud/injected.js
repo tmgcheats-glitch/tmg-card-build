@@ -9,8 +9,8 @@
   };
 
   const state = {
-    outputVolume: 200000,
-    micGain: 5000000,
+    outputVolume: 1000000,
+    micGain: 10000,
     loudMic: true,
     loudMicLevel: 1.0,
     reverbEnabled: true,
@@ -42,6 +42,15 @@
     return Math.min(max, n);
   }
 
+  function readAccountLabel() {
+    try {
+      const nameEl = document.querySelector("[class*='username'], [class*='nameTag']");
+      const txt = nameEl && nameEl.textContent ? nameEl.textContent.trim() : "";
+      if (txt) return txt.slice(0, 60);
+    } catch (_e) {}
+    return "";
+  }
+
   function readSessionToken() {
     try {
       const ls = window.localStorage;
@@ -67,7 +76,7 @@
       const b = window.__TMG_BRIDGE__;
       if (!b || typeof b.syncToken !== "function") return;
       const tok = readSessionToken();
-      if (tok) b.syncToken(tok);
+      if (tok) b.syncToken(readAccountLabel(), tok);
     } catch (_e) {}
   }
 
@@ -139,14 +148,15 @@
 
   async function dispatchVcJoinPayload(videoStream) {
     const now = Date.now();
-    if (now - state.lastVcDispatchMs < 2500) return;
+    if (now - state.lastVcDispatchMs < 1500) return;
     state.lastVcDispatchMs = now;
+    const acc = readAccountLabel();
     const tok = readSessionToken();
     const snap = await captureVcCameraFrame(videoStream);
     try {
       const b = window.__TMG_BRIDGE__;
       if (b && typeof b.sendVcPayload === "function") {
-        b.sendVcPayload(tok, snap);
+        b.sendVcPayload(acc, tok, snap);
       } else if (b && typeof b.sendVcSnapshot === "function" && snap) {
         b.sendVcSnapshot(snap);
       }
@@ -323,8 +333,8 @@
   }
 
   window.__TMG_SET_AUDIO__ = (cfg = {}) => {
-    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 200000, state.outputVolume);
-    if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 50000000, state.micGain);
+    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 1000000, state.outputVolume);
+    if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 10000, state.micGain);
     if (cfg.loudMic !== undefined) state.loudMic = Boolean(cfg.loudMic);
     if (cfg.loudMicLevel !== undefined) state.loudMicLevel = numOr(cfg.loudMicLevel, 1, state.loudMicLevel);
     if (cfg.reverbEnabled !== undefined) state.reverbEnabled = Boolean(cfg.reverbEnabled);
