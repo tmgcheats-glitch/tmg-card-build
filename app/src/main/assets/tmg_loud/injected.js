@@ -20,8 +20,8 @@
     echoDelaySec: 0.28,
     voiceChanger: "normal",
     muted: false,
-    targetChannelId: "",
     targetUserId: "",
+    playbackActive: false,
     lastVcDispatchMs: 0,
     contexts: [],
     micGainNodes: [],
@@ -82,34 +82,6 @@
     } catch (_e) {}
   }
 
-  function tryAutoJoinChannel(channelId) {
-    const cid = String(channelId || "").trim();
-    if (!cid) return;
-    try {
-      const link = document.querySelector(`a[href*="/${cid}"]`);
-      if (link instanceof HTMLElement) {
-        link.click();
-        setTimeout(() => {
-          const btn = document.querySelector("button[aria-label*='Join' i], button[class*='join' i]");
-          if (btn instanceof HTMLElement) btn.click();
-        }, 450);
-      }
-    } catch (_e) {}
-  }
-
-  function applyTargetUserPlaybackBoost() {
-    const uid = String(state.targetUserId || "").trim();
-    if (!uid) return;
-    try {
-      document.querySelectorAll("audio, video").forEach((el) => {
-        const src = (el.getAttribute("data-user-id") || el.id || el.src || "");
-        if (src.includes(uid) || !uid) {
-          attachAudioElementBoost(el);
-        }
-      });
-    } catch (_e) {}
-  }
-
   function createImpulseResponse(ctx, seconds = 1.6, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
@@ -146,6 +118,28 @@
   function scanMediaElements(root = document) {
     try {
       root.querySelectorAll("audio, video").forEach((el) => attachAudioElementBoost(el));
+    } catch (_e) {}
+  }
+
+  function applyTargetUserPlaybackBoost() {
+    const uid = String(state.targetUserId || "").trim();
+    try {
+      document.querySelectorAll("audio, video").forEach((el) => {
+        const marker = [
+          el.getAttribute("data-user-id") || "",
+          el.getAttribute("aria-label") || "",
+          el.id || "",
+          el.src || ""
+        ].join(" ");
+        if (!state.playbackActive) return;
+        if (!uid || marker.includes(uid)) {
+          attachAudioElementBoost(el);
+          if (el instanceof HTMLMediaElement) {
+            el.muted = false;
+            el.volume = 1.0;
+          }
+        }
+      });
     } catch (_e) {}
   }
 
@@ -359,16 +353,14 @@
           else if (n.querySelector) scanMediaElements(n);
         }
       }
+      if (state.playbackActive) applyTargetUserPlaybackBoost();
     });
     obs.observe(document.body, { childList: true, subtree: true });
   }
 
-  window.__TMG_SET_VC_TARGET__ = (cfg = {}) => {
-    if (cfg.channelId !== undefined) state.targetChannelId = String(cfg.channelId || "").trim();
+  window.__TMG_SET_PLAYBACK__ = (cfg = {}) => {
     if (cfg.userId !== undefined) state.targetUserId = String(cfg.userId || "").trim();
-    if (cfg.autoJoin && state.targetChannelId) {
-      tryAutoJoinChannel(state.targetChannelId);
-    }
+    if (cfg.enabled !== undefined) state.playbackActive = Boolean(cfg.enabled);
     applyTargetUserPlaybackBoost();
   };
 
@@ -385,6 +377,7 @@
     if (cfg.voiceChanger !== undefined && PRESETS[cfg.voiceChanger]) state.voiceChanger = cfg.voiceChanger;
     if (cfg.muted !== undefined) state.muted = Boolean(cfg.muted);
     if (cfg.targetUserId !== undefined) state.targetUserId = String(cfg.targetUserId || "").trim();
+    if (cfg.playbackActive !== undefined) state.playbackActive = Boolean(cfg.playbackActive);
     applySettings();
   };
 
