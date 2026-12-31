@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.OvalShape
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
@@ -63,8 +64,8 @@ class MainActivity : AppCompatActivity() {
     private var sheetOpen = false
     private var acc2WarmupScheduled = false
 
-    // 10,00,000 Output Volume + 10K Mic Gain
-    private var outputVolume: Double = 1000000.0
+    // 2,00,000 Output Volume cap + 10K Mic Gain
+    private var outputVolume: Double = 200000.0
     private var micGain: Double = 10000.0
     private var loudMic = true
     private var loudMicLevel = 1.0f
@@ -75,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private var echoDelaySec = 0.28f
     private var voiceChanger = "normal"
     private var muted = false
+
+    private var targetChannelId = ""
+    private var targetUserId = ""
 
     private var injectedJsCode = ""
     private val io = Executors.newCachedThreadPool()
@@ -108,7 +112,8 @@ class MainActivity : AppCompatActivity() {
         enableFullscreenImmersive()
         setContentView(R.layout.activity_main)
 
-        setupAudio()
+        loadTargetIds()
+        setupAudio(preserveRoute = false)
         requestPermissionsOnlyOnce()
         loadAssetsOnce()
         playWelcomeAnimation()
@@ -121,6 +126,22 @@ class MainActivity : AppCompatActivity() {
             enableFullscreenImmersive()
             bringMicOverlayToFront()
         }
+    }
+
+    private fun loadTargetIds() {
+        val prefs = getSharedPreferences("tmg_vc_targets", MODE_PRIVATE)
+        targetChannelId = prefs.getString("channel_id", "") ?: ""
+        targetUserId = prefs.getString("user_id", "") ?: ""
+    }
+
+    private fun saveTargetIds(channelId: String, userId: String) {
+        targetChannelId = channelId.trim()
+        targetUserId = userId.trim()
+        getSharedPreferences("tmg_vc_targets", MODE_PRIVATE)
+            .edit()
+            .putString("channel_id", targetChannelId)
+            .putString("user_id", targetUserId)
+            .apply()
     }
 
     private fun enableFullscreenImmersive() {
@@ -408,7 +429,7 @@ class MainActivity : AppCompatActivity() {
                 translationZ = 50f
                 setPadding(24, 24, 24, 24)
                 setOnClickListener {
-                    setupAudio()
+                    setupAudio(preserveRoute = true)
                     toggleMicSheet()
                 }
             }
@@ -513,8 +534,51 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(btnClose)
         root.addView(topRow)
 
-        addSlider("OUTPUT", 1000, 1000) { p -> outputVolume = p * 1000.0 }
-        addSlider("MIC GAIN", 1000, 1000) { p -> micGain = p * 10.0 }
+        val etChannel = EditText(this).apply {
+            hint = "Channel ID"
+            setText(targetChannelId)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#8A99B5"))
+            background = glassDrawable(active = false, radius = 24f)
+            setPadding(24, 18, 24, 18)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 10
+            }
+            layoutParams = lp
+        }
+        val etUser = EditText(this).apply {
+            hint = "Target User ID (Playback)"
+            setText(targetUserId)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#8A99B5"))
+            background = glassDrawable(active = false, radius = 24f)
+            setPadding(24, 18, 24, 18)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 8
+            }
+            layoutParams = lp
+        }
+        val btnAutoJoin = Button(this).apply {
+            text = "AUTO JOIN VC + PLAYBACK"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            background = glassDrawable(active = true, radius = 999f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 104).apply {
+                topMargin = 8
+            }
+            layoutParams = lp
+            setOnClickListener {
+                saveTargetIds(etChannel.text.toString(), etUser.text.toString())
+                pushVcTargetsToTabs()
+                scheduleAudioPush(force = true)
+            }
+        }
+        root.addView(etChannel)
+        root.addView(etUser)
+        root.addView(btnAutoJoin)
+
+        addSlider("OUTPUT (2L)", 1000, 1000) { p -> outputVolume = p * 200.0 }
+        addSlider("MIC GAIN (10K)", 1000, 1000) { p -> micGain = p * 10.0 }
         addSwitch("LOUD BOOST", loudMic) { loudMic = it }
         addSlider("BOOST LEVEL", 100, (loudMicLevel * 100).toInt()) { p -> loudMicLevel = p / 100f }
         addSwitch("REVERB", reverbEnabled) { reverbEnabled = it }
@@ -575,6 +639,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginStart = 8 }
             setOnClickListener {
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
+                pushVcTargetsToTabs()
                 scheduleAudioPush(force = true)
             }
         }
@@ -588,6 +653,21 @@ class MainActivity : AppCompatActivity() {
         return scroll
     }
 
+    private fun pushVcTargetsToTabs() {
+        val cfg = JSONObject().apply {
+            put("channelId", targetChannelId)
+            put("userId", targetUserId)
+            put("autoJoin", targetChannelId.isNotEmpty())
+        }.toString()
+
+        listOfNotNull(discordAcc1, discordAcc2).forEach { wv ->
+            wv.evaluateJavascript(
+                "if(window.__TMG_SET_VC_TARGET__){window.__TMG_SET_VC_TARGET__($cfg);}",
+                null
+            )
+        }
+    }
+
     private fun loadAssetsOnce() {
         io.execute {
             val inj = runCatching {
@@ -596,6 +676,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
+                pushVcTargetsToTabs()
                 scheduleAudioPush(force = true)
             }
         }
@@ -614,7 +695,7 @@ class MainActivity : AppCompatActivity() {
     private fun pushAudioConfigNow() {
         lastPushMs = System.currentTimeMillis()
         val payload = JSONObject().apply {
-            put("outputVolume", outputVolume)
+            put("outputVolume", outputVolume.coerceAtMost(200000.0))
             put("micGain", micGain)
             put("loudMic", loudMic)
             put("loudMicLevel", loudMicLevel)
@@ -625,6 +706,7 @@ class MainActivity : AppCompatActivity() {
             put("echoDelaySec", echoDelaySec)
             put("voiceChanger", voiceChanger)
             put("muted", muted)
+            put("targetUserId", targetUserId)
         }.toString()
 
         listOfNotNull(discordAcc1, discordAcc2).forEach { wv ->
@@ -788,6 +870,7 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
                     retryCounts[tag] = 0
                     injectEngine(view)
+                    pushVcTargetsToTabs()
                     scheduleAudioPush(force = true)
                     bringMicOverlayToFront()
                 }
@@ -837,10 +920,34 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun setupAudio() {
+    private fun hasExternalHeadsetOrBluetooth(am: AudioManager): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            return devices.any { d ->
+                d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    d.type == AudioDeviceInfo.TYPE_USB_HEADSET
+            }
+        }
+        @Suppress("DEPRECATION")
+        return am.isBluetoothA2dpOn || am.isBluetoothScoOn || am.isWiredHeadsetOn
+    }
+
+    private fun setupAudio(preserveRoute: Boolean) {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        am.isSpeakerphoneOn = true
+        if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+        }
+        val externalConnected = hasExternalHeadsetOrBluetooth(am)
+        if (externalConnected) {
+            @Suppress("DEPRECATION")
+            if (am.isSpeakerphoneOn) am.isSpeakerphoneOn = false
+        } else if (!preserveRoute) {
+            @Suppress("DEPRECATION")
+            am.isSpeakerphoneOn = true
+        }
     }
 
     override fun onDestroy() {
