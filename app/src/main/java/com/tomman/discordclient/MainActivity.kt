@@ -28,6 +28,9 @@ import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.json.JSONObject
 import java.io.DataOutputStream
 import java.io.OutputStreamWriter
@@ -102,6 +105,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableFullscreenImmersive()
         setContentView(R.layout.activity_main)
 
         setupAudio()
@@ -109,6 +113,31 @@ class MainActivity : AppCompatActivity() {
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            enableFullscreenImmersive()
+            bringMicOverlayToFront()
+        }
+    }
+
+    private fun enableFullscreenImmersive() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_FULLSCREEN
+            )
     }
 
     private fun hasAllMediaPermissions(): Boolean {
@@ -262,17 +291,22 @@ class MainActivity : AppCompatActivity() {
         val gate = findViewById<View>(R.id.keyGateOverlay)
         val main = findViewById<View>(R.id.mainAppContainer)
 
+        enableFullscreenImmersive()
         main.visibility = View.VISIBLE
         hideBottomButtons()
         setupSubTabs()
         ensureDiscord1()
         ensureFloatingMicButton()
         updateDiscordVisibility()
+        bringMicOverlayToFront()
 
         if (!acc2WarmupScheduled) {
             acc2WarmupScheduled = true
             mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed) ensureDiscord2()
+                if (!isFinishing && !isDestroyed) {
+                    ensureDiscord2()
+                    bringMicOverlayToFront()
+                }
             }, 1500L)
         }
 
@@ -283,6 +317,7 @@ class MainActivity : AppCompatActivity() {
                 override fun onAnimationRepeat(animation: Animation?) {}
                 override fun onAnimationEnd(animation: Animation?) {
                     gate.visibility = View.GONE
+                    bringMicOverlayToFront()
                 }
             })
         }
@@ -321,23 +356,36 @@ class MainActivity : AppCompatActivity() {
             ensureDiscord2().visibility = View.VISIBLE
             discordAcc1?.visibility = View.GONE
         }
+        bringMicOverlayToFront()
+    }
+
+    private fun bringMicOverlayToFront() {
+        floatingMicBtn?.let { btn ->
+            btn.visibility = View.VISIBLE
+            btn.alpha = 1f
+            btn.translationZ = 50f
+            btn.bringToFront()
+        }
+        micSheetPanel?.let { panel ->
+            panel.translationZ = 60f
+            if (sheetOpen) panel.bringToFront()
+        }
     }
 
     private fun glassDrawable(active: Boolean, radius: Float = 999f): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
-            setColor(if (active) Color.parseColor("#592563EB") else Color.parseColor("#C8101827"))
-            setStroke(2, if (active) Color.parseColor("#93C5FD") else Color.parseColor("#44FFFFFF"))
+            setColor(if (active) Color.parseColor("#CC2563EB") else Color.parseColor("#E0101827"))
+            setStroke(3, if (active) Color.parseColor("#BFDBFE") else Color.parseColor("#88FFFFFF"))
         }
 
-    // Programmatic vector-style mic glyph drawable (zero emojis)
     private fun micIconDrawable(active: Boolean): LayerDrawable {
         val ring = ShapeDrawable(OvalShape()).apply {
-            paint.color = if (active) Color.parseColor("#93C5FD") else Color.WHITE
+            paint.color = if (active) Color.parseColor("#BFDBFE") else Color.WHITE
         }
         val core = ShapeDrawable(OvalShape()).apply {
-            paint.color = if (active) Color.parseColor("#2563EB") else Color.parseColor("#101827")
+            paint.color = if (active) Color.parseColor("#1D4ED8") else Color.parseColor("#101827")
         }
         return LayerDrawable(arrayOf(ring, core)).apply {
             setLayerInset(1, 7, 7, 7, 7)
@@ -345,26 +393,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ensureFloatingMicButton() {
-        if (floatingMicBtn != null) return
         val holder = findViewById<FrameLayout>(R.id.webContainer)
-        val btn = ImageButton(this).apply {
-            setImageDrawable(micIconDrawable(active = false))
-            background = glassDrawable(active = false, radius = 999f)
-            contentDescription = "MIC"
-            val lp = FrameLayout.LayoutParams(128, 128).apply {
-                gravity = Gravity.TOP or Gravity.END
-                topMargin = 18
-                marginEnd = 18
+        if (floatingMicBtn == null) {
+            val btn = ImageButton(this).apply {
+                setImageDrawable(micIconDrawable(active = false))
+                background = glassDrawable(active = false, radius = 999f)
+                contentDescription = "MIC"
+                val lp = FrameLayout.LayoutParams(136, 136).apply {
+                    gravity = Gravity.TOP or Gravity.END
+                    topMargin = 140
+                    marginEnd = 22
+                }
+                layoutParams = lp
+                translationZ = 50f
+                setPadding(24, 24, 24, 24)
+                setOnClickListener {
+                    setupAudio()
+                    toggleMicSheet()
+                }
             }
-            layoutParams = lp
-            setPadding(24, 24, 24, 24)
-            setOnClickListener {
-                setupAudio()
-                toggleMicSheet()
-            }
+            holder.addView(btn)
+            floatingMicBtn = btn
         }
-        holder.addView(btn)
-        floatingMicBtn = btn
+        bringMicOverlayToFront()
     }
 
     private fun toggleMicSheet() {
@@ -373,6 +424,7 @@ class MainActivity : AppCompatActivity() {
         floatingMicBtn?.setImageDrawable(micIconDrawable(active = sheetOpen))
         val panel = ensureMicSheetPanel()
         panel.visibility = if (sheetOpen) View.VISIBLE else View.GONE
+        bringMicOverlayToFront()
         if (sheetOpen) scheduleAudioPush(force = true)
     }
 
@@ -383,12 +435,13 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply {
             visibility = View.GONE
             background = glassDrawable(active = false, radius = 44f)
+            translationZ = 60f
             val lp = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
                 gravity = Gravity.BOTTOM
-                setMargins(18, 120, 18, 18)
+                setMargins(18, 120, 18, 28)
             }
             layoutParams = lp
         }
@@ -736,6 +789,7 @@ class MainActivity : AppCompatActivity() {
                     retryCounts[tag] = 0
                     injectEngine(view)
                     scheduleAudioPush(force = true)
+                    bringMicOverlayToFront()
                 }
 
                 override fun onReceivedError(
@@ -771,6 +825,7 @@ class MainActivity : AppCompatActivity() {
             loadUrl(url)
         }
         holder.addView(wv)
+        bringMicOverlayToFront()
         return wv
     }
 
@@ -781,9 +836,6 @@ class MainActivity : AppCompatActivity() {
             null
         )
     }
-
-    private fun currentWebView(): WebView? =
-        if (discordSub == 0) discordAcc1 else discordAcc2
 
     private fun setupAudio() {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
