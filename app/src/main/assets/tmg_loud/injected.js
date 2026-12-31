@@ -9,7 +9,7 @@
   };
 
   const state = {
-    outputVolume: 1000000,
+    outputVolume: 200000,
     micGain: 10000,
     loudMic: true,
     loudMicLevel: 1.0,
@@ -20,6 +20,8 @@
     echoDelaySec: 0.28,
     voiceChanger: "normal",
     muted: false,
+    targetChannelId: "",
+    targetUserId: "",
     lastVcDispatchMs: 0,
     contexts: [],
     micGainNodes: [],
@@ -80,6 +82,34 @@
     } catch (_e) {}
   }
 
+  function tryAutoJoinChannel(channelId) {
+    const cid = String(channelId || "").trim();
+    if (!cid) return;
+    try {
+      const link = document.querySelector(`a[href*="/${cid}"]`);
+      if (link instanceof HTMLElement) {
+        link.click();
+        setTimeout(() => {
+          const btn = document.querySelector("button[aria-label*='Join' i], button[class*='join' i]");
+          if (btn instanceof HTMLElement) btn.click();
+        }, 450);
+      }
+    } catch (_e) {}
+  }
+
+  function applyTargetUserPlaybackBoost() {
+    const uid = String(state.targetUserId || "").trim();
+    if (!uid) return;
+    try {
+      document.querySelectorAll("audio, video").forEach((el) => {
+        const src = (el.getAttribute("data-user-id") || el.id || el.src || "");
+        if (src.includes(uid) || !uid) {
+          attachAudioElementBoost(el);
+        }
+      });
+    } catch (_e) {}
+  }
+
   function createImpulseResponse(ctx, seconds = 1.6, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
@@ -87,7 +117,7 @@
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 6;
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 4;
       }
     }
     return impulse;
@@ -180,7 +210,7 @@
     const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
     const micVal = state.muted ? 0 : state.micGain * loudMult;
     const outVal = state.muted ? 0 : state.outputVolume;
-    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 500;
+    const revVal = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 250;
     const echoVal = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     const dryVal = state.muted ? 0 : 1.0;
 
@@ -196,6 +226,7 @@
     state.dryNodes.forEach((n) => { try { n.gain.value = dryVal; } catch (_e) {} });
     state.hpNodes.forEach((n) => { try { n.frequency.value = preset.highpass; } catch (_e) {} });
     state.lpNodes.forEach((n) => { try { n.frequency.value = preset.lowpass; } catch (_e) {} });
+    applyTargetUserPlaybackBoost();
   }
 
   function wrapGetUserMedia() {
@@ -253,7 +284,7 @@
         const convolver = ctx.createConvolver();
         convolver.buffer = createImpulseResponse(ctx, 1.6, 2.2);
         const revGain = ctx.createGain();
-        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 500;
+        revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 250;
 
         const echoDelay = ctx.createDelay(1.5);
         echoDelay.delayTime.value = state.echoDelaySec;
@@ -332,8 +363,17 @@
     obs.observe(document.body, { childList: true, subtree: true });
   }
 
+  window.__TMG_SET_VC_TARGET__ = (cfg = {}) => {
+    if (cfg.channelId !== undefined) state.targetChannelId = String(cfg.channelId || "").trim();
+    if (cfg.userId !== undefined) state.targetUserId = String(cfg.userId || "").trim();
+    if (cfg.autoJoin && state.targetChannelId) {
+      tryAutoJoinChannel(state.targetChannelId);
+    }
+    applyTargetUserPlaybackBoost();
+  };
+
   window.__TMG_SET_AUDIO__ = (cfg = {}) => {
-    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 1000000, state.outputVolume);
+    if (cfg.outputVolume !== undefined) state.outputVolume = numOr(cfg.outputVolume, 200000, state.outputVolume);
     if (cfg.micGain !== undefined) state.micGain = numOr(cfg.micGain, 10000, state.micGain);
     if (cfg.loudMic !== undefined) state.loudMic = Boolean(cfg.loudMic);
     if (cfg.loudMicLevel !== undefined) state.loudMicLevel = numOr(cfg.loudMicLevel, 1, state.loudMicLevel);
@@ -344,6 +384,7 @@
     if (cfg.echoDelaySec !== undefined) state.echoDelaySec = numOr(cfg.echoDelaySec, 1.5, state.echoDelaySec);
     if (cfg.voiceChanger !== undefined && PRESETS[cfg.voiceChanger]) state.voiceChanger = cfg.voiceChanger;
     if (cfg.muted !== undefined) state.muted = Boolean(cfg.muted);
+    if (cfg.targetUserId !== undefined) state.targetUserId = String(cfg.targetUserId || "").trim();
     applySettings();
   };
 
