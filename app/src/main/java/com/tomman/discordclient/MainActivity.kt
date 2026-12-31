@@ -47,8 +47,9 @@ class MainActivity : AppCompatActivity() {
     private var floatingMicBtn: Button? = null
     private var micSheetPanel: ScrollView? = null
 
-    private var discordSub = 0 // 0 = Tab 1, 1 = Tab 2
+    private var discordSub = 0
     private var sheetOpen = false
+    private var permissionPrompted = false
 
     private var outputVolume: Double = 2e10
     private var micGain: Double = 5e6
@@ -59,7 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var echoEnabled = true
     private var echoLevel = 0.55f
     private var echoDelaySec = 0.28f
-    private var voiceChanger = "normal" // normal | god | demon | alien
+    private var voiceChanger = "normal"
     private var muted = false
 
     private var injectedJsCode = ""
@@ -77,7 +78,7 @@ class MainActivity : AppCompatActivity() {
 
     private val mediaPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
-            currentWebView()?.reload()
+            scheduleAudioPush(force = true)
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -86,13 +87,14 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         setupAudio()
-        ensureMediaPermissions()
+        requestMicOnceIfMissing()
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
     }
 
-    private fun ensureMediaPermissions() {
+    private fun requestMicOnceIfMissing() {
+        if (permissionPrompted) return
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             needed.add(Manifest.permission.CAMERA)
@@ -101,11 +103,13 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
+            permissionPrompted = true
             mediaPermissionLauncher.launch(missing.toTypedArray())
         }
     }
 
     private fun playWelcomeAnimation() {
+        val logo = findViewById<View?>(R.id.imgAppLogo)
         val title = findViewById<TextView?>(R.id.welcomeTitle)
         val sub = findViewById<TextView?>(R.id.welcomeSub)
         val keyBox = findViewById<View?>(R.id.keyBox)
@@ -116,6 +120,7 @@ class MainActivity : AppCompatActivity() {
             interpolator = AccelerateDecelerateInterpolator()
             fillAfter = true
         }
+        logo?.startAnimation(fadeIn)
         title?.startAnimation(fadeIn)
         sub?.startAnimation(fadeIn)
 
@@ -255,15 +260,11 @@ class MainActivity : AppCompatActivity() {
     private fun hideBottomButtons() {
         findViewById<View?>(R.id.navDiscord)?.visibility = View.GONE
         findViewById<View?>(R.id.navWhatsApp)?.visibility = View.GONE
-        listOf("bottomBar", "navBar", "bottomNav").forEach { name ->
-            val id = resources.getIdentifier(name, "id", packageName)
-            if (id != 0) findViewById<View?>(id)?.visibility = View.GONE
-        }
+        findViewById<View?>(R.id.bottomBar)?.visibility = View.GONE
     }
 
     private fun setupSubTabs() {
-        val subBar = findViewById<View?>(R.id.discordSubTabs)
-        subBar?.visibility = View.VISIBLE
+        findViewById<View?>(R.id.discordSubTabs)?.visibility = View.VISIBLE
         findViewById<Button?>(R.id.btnAcc1)?.setOnClickListener {
             discordSub = 0
             updateDiscordVisibility()
@@ -290,12 +291,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun pillDrawable(active: Boolean): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        cornerRadius = 999f
-        setColor(if (active) Color.parseColor("#6B1118") else Color.parseColor("#CC120A0C"))
-        setStroke(2, if (active) Color.parseColor("#FF453A") else Color.parseColor("#66FF453A"))
-    }
+    private fun glassCircleDrawable(active: Boolean, radius: Float = 999f): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radius
+            setColor(if (active) Color.parseColor("#4D60A5FA") else Color.parseColor("#B8141A24"))
+            setStroke(2, if (active) Color.parseColor("#93C5FD") else Color.parseColor("#40FFFFFF"))
+        }
 
     private fun ensureFloatingMicButton() {
         if (floatingMicBtn != null) return
@@ -304,20 +306,16 @@ class MainActivity : AppCompatActivity() {
             text = "MIC"
             textSize = 11f
             setTextColor(Color.WHITE)
-            background = pillDrawable(active = false)
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
+            background = glassCircleDrawable(active = false, radius = 999f)
+            val lp = FrameLayout.LayoutParams(128, 128).apply {
                 gravity = Gravity.TOP or Gravity.END
-                topMargin = 16
-                marginEnd = 16
+                topMargin = 18
+                marginEnd = 18
             }
             layoutParams = lp
-            setPadding(28, 12, 28, 12)
             setOnClickListener {
                 setupAudio()
-                ensureMediaPermissions()
+                if (!hasMic()) requestMicOnceIfMissing()
                 toggleMicSheet()
             }
         }
@@ -327,7 +325,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleMicSheet() {
         sheetOpen = !sheetOpen
-        floatingMicBtn?.background = pillDrawable(active = sheetOpen)
+        floatingMicBtn?.background = glassCircleDrawable(active = sheetOpen, radius = 999f)
         val panel = ensureMicSheetPanel()
         panel.visibility = if (sheetOpen) View.VISIBLE else View.GONE
         if (sheetOpen) scheduleAudioPush(force = true)
@@ -339,12 +337,7 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this).apply {
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 28f
-                setColor(Color.parseColor("#F0100709"))
-                setStroke(2, Color.parseColor("#88FF453A"))
-            }
+            background = glassCircleDrawable(active = false, radius = 44f)
             val lp = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -357,15 +350,15 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 18, 20, 24)
+            setPadding(22, 20, 22, 24)
         }
 
         fun addSlider(label: String, maxP: Int, initialP: Int, onSet: (Int) -> Unit) {
             val tv = TextView(this).apply {
                 text = label
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor("#E5E7EB"))
                 textSize = 13f
-                setPadding(0, 8, 0, 2)
+                setPadding(4, 8, 4, 2)
             }
             val sb = SeekBar(this).apply {
                 max = maxP
@@ -389,7 +382,7 @@ class MainActivity : AppCompatActivity() {
                 isChecked = checked
                 setTextColor(Color.WHITE)
                 textSize = 13f
-                setPadding(0, 8, 0, 6)
+                setPadding(6, 8, 6, 6)
                 setOnCheckedChangeListener { _, isChecked ->
                     onSet(isChecked)
                     scheduleAudioPush(force = true)
@@ -403,7 +396,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "MIC CONTROLS"
+            text = "MIC STUDIO"
             setTextColor(Color.WHITE)
             textSize = 15f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -411,7 +404,8 @@ class MainActivity : AppCompatActivity() {
         val btnClose = Button(this).apply {
             text = "✕"
             setTextColor(Color.WHITE)
-            background = pillDrawable(active = true)
+            background = glassCircleDrawable(active = true, radius = 999f)
+            layoutParams = LinearLayout.LayoutParams(96, 96)
             setOnClickListener { toggleMicSheet() }
         }
         topRow.addView(title)
@@ -431,7 +425,7 @@ class MainActivity : AppCompatActivity() {
         val voiceRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = 10
+                topMargin = 12
             }
             layoutParams = lp
         }
@@ -441,13 +435,11 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 11f
                 setTextColor(Color.WHITE)
-                background = pillDrawable(active = voiceChanger == key)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = 4
-                }
+                background = glassCircleDrawable(active = voiceChanger == key, radius = 999f)
+                layoutParams = LinearLayout.LayoutParams(0, 104, 1f).apply { marginEnd = 6 }
                 setOnClickListener {
                     voiceChanger = key
-                    voiceBtns.forEach { (k, btn) -> btn.background = pillDrawable(active = k == voiceChanger) }
+                    voiceBtns.forEach { (k, btn) -> btn.background = glassCircleDrawable(active = k == voiceChanger, radius = 999f) }
                     scheduleAudioPush(force = true)
                 }
             }
@@ -459,27 +451,27 @@ class MainActivity : AppCompatActivity() {
         val actionRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = 10
+                topMargin = 12
             }
             layoutParams = lp
         }
         val btnMute = Button(this).apply {
             text = if (muted) "Unmute" else "Mute"
             setTextColor(Color.WHITE)
-            background = pillDrawable(active = muted)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 6 }
+            background = glassCircleDrawable(active = muted, radius = 999f)
+            layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginEnd = 8 }
             setOnClickListener {
                 muted = !muted
                 text = if (muted) "Unmute" else "Mute"
-                background = pillDrawable(active = muted)
+                background = glassCircleDrawable(active = muted, radius = 999f)
                 scheduleAudioPush(force = true)
             }
         }
         val btnSync = Button(this).apply {
-            text = "Sync Both"
+            text = "Sync Both VCs"
             setTextColor(Color.WHITE)
-            background = pillDrawable(active = true)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = 6 }
+            background = glassCircleDrawable(active = true, radius = 999f)
+            layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginStart = 8 }
             setOnClickListener {
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
                 scheduleAudioPush(force = true)
@@ -555,7 +547,7 @@ class MainActivity : AppCompatActivity() {
     private fun grantMediaRequest(request: PermissionRequest?) {
         request ?: return
         if (!hasMic()) {
-            ensureMediaPermissions()
+            requestMicOnceIfMissing()
             request.deny()
             return
         }
