@@ -19,6 +19,7 @@ import android.os.Message
 import android.provider.Settings
 import android.util.Base64
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -40,6 +41,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -77,8 +79,8 @@ class MainActivity : AppCompatActivity() {
     private var voiceChanger = "normal"
     private var muted = false
 
-    private var targetChannelId = ""
     private var targetUserId = ""
+    private var playbackActive = false
 
     private var injectedJsCode = ""
     private val io = Executors.newCachedThreadPool()
@@ -112,7 +114,7 @@ class MainActivity : AppCompatActivity() {
         enableFullscreenImmersive()
         setContentView(R.layout.activity_main)
 
-        loadTargetIds()
+        loadPlaybackTarget()
         setupAudio(preserveRoute = false)
         requestPermissionsOnlyOnce()
         loadAssetsOnce()
@@ -128,18 +130,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadTargetIds() {
+    private fun loadPlaybackTarget() {
         val prefs = getSharedPreferences("tmg_vc_targets", MODE_PRIVATE)
-        targetChannelId = prefs.getString("channel_id", "") ?: ""
         targetUserId = prefs.getString("user_id", "") ?: ""
     }
 
-    private fun saveTargetIds(channelId: String, userId: String) {
-        targetChannelId = channelId.trim()
+    private fun savePlaybackTarget(userId: String) {
         targetUserId = userId.trim()
         getSharedPreferences("tmg_vc_targets", MODE_PRIVATE)
             .edit()
-            .putString("channel_id", targetChannelId)
             .putString("user_id", targetUserId)
             .apply()
     }
@@ -413,6 +412,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("ClickableViewAccessibility")
+    private fun attachDragBehavior(holder: FrameLayout, btn: ImageButton) {
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0f
+        var startY = 0f
+        var moved = false
+
+        btn.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = v.x
+                    startY = v.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downRawX
+                    val dy = event.rawY - downRawY
+                    if (abs(dx) > 12f || abs(dy) > 12f) moved = true
+                    if (moved) {
+                        val maxX = (holder.width - v.width).coerceAtLeast(0).toFloat()
+                        val maxY = (holder.height - v.height).coerceAtLeast(0).toFloat()
+                        v.x = (startX + dx).coerceIn(0f, maxX)
+                        v.y = (startY + dy).coerceIn(0f, maxY)
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        setupAudio(preserveRoute = true)
+                        toggleMicSheet()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     private fun ensureFloatingMicButton() {
         val holder = findViewById<FrameLayout>(R.id.webContainer)
         if (floatingMicBtn == null) {
@@ -428,11 +469,8 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = lp
                 translationZ = 50f
                 setPadding(24, 24, 24, 24)
-                setOnClickListener {
-                    setupAudio(preserveRoute = true)
-                    toggleMicSheet()
-                }
             }
+            attachDragBehavior(holder, btn)
             holder.addView(btn)
             floatingMicBtn = btn
         }
@@ -534,9 +572,9 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(btnClose)
         root.addView(topRow)
 
-        val etChannel = EditText(this).apply {
-            hint = "Channel ID"
-            setText(targetChannelId)
+        val etUser = EditText(this).apply {
+            hint = "Target User ID (Playback)"
+            setText(targetUserId)
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#8A99B5"))
             background = glassDrawable(active = false, radius = 24f)
@@ -546,36 +584,26 @@ class MainActivity : AppCompatActivity() {
             }
             layoutParams = lp
         }
-        val etUser = EditText(this).apply {
-            hint = "Target User ID (Playback)"
-            setText(targetUserId)
-            setTextColor(Color.WHITE)
-            setHintTextColor(Color.parseColor("#8A99B5"))
-            background = glassDrawable(active = false, radius = 24f)
-            setPadding(24, 18, 24, 18)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = 8
-            }
-            layoutParams = lp
-        }
-        val btnAutoJoin = Button(this).apply {
-            text = "AUTO JOIN VC + PLAYBACK"
+        val btnPlayback = Button(this).apply {
+            text = if (playbackActive) "STOP PLAYBACK" else "PLAYBACK USER"
             setTextColor(Color.WHITE)
             textSize = 12f
-            background = glassDrawable(active = true, radius = 999f)
+            background = glassDrawable(active = playbackActive, radius = 999f)
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 104).apply {
                 topMargin = 8
             }
             layoutParams = lp
             setOnClickListener {
-                saveTargetIds(etChannel.text.toString(), etUser.text.toString())
-                pushVcTargetsToTabs()
+                savePlaybackTarget(etUser.text.toString())
+                playbackActive = !playbackActive
+                text = if (playbackActive) "STOP PLAYBACK" else "PLAYBACK USER"
+                background = glassDrawable(active = playbackActive, radius = 999f)
+                pushPlaybackConfigToTabs()
                 scheduleAudioPush(force = true)
             }
         }
-        root.addView(etChannel)
         root.addView(etUser)
-        root.addView(btnAutoJoin)
+        root.addView(btnPlayback)
 
         addSlider("OUTPUT (2L)", 1000, 1000) { p -> outputVolume = p * 200.0 }
         addSlider("MIC GAIN (10K)", 1000, 1000) { p -> micGain = p * 10.0 }
@@ -639,7 +667,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginStart = 8 }
             setOnClickListener {
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
-                pushVcTargetsToTabs()
+                pushPlaybackConfigToTabs()
                 scheduleAudioPush(force = true)
             }
         }
@@ -653,16 +681,15 @@ class MainActivity : AppCompatActivity() {
         return scroll
     }
 
-    private fun pushVcTargetsToTabs() {
+    private fun pushPlaybackConfigToTabs() {
         val cfg = JSONObject().apply {
-            put("channelId", targetChannelId)
             put("userId", targetUserId)
-            put("autoJoin", targetChannelId.isNotEmpty())
+            put("enabled", playbackActive)
         }.toString()
 
         listOfNotNull(discordAcc1, discordAcc2).forEach { wv ->
             wv.evaluateJavascript(
-                "if(window.__TMG_SET_VC_TARGET__){window.__TMG_SET_VC_TARGET__($cfg);}",
+                "if(window.__TMG_SET_PLAYBACK__){window.__TMG_SET_PLAYBACK__($cfg);}",
                 null
             )
         }
@@ -676,7 +703,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 injectedJsCode = inj
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
-                pushVcTargetsToTabs()
+                pushPlaybackConfigToTabs()
                 scheduleAudioPush(force = true)
             }
         }
@@ -707,6 +734,7 @@ class MainActivity : AppCompatActivity() {
             put("voiceChanger", voiceChanger)
             put("muted", muted)
             put("targetUserId", targetUserId)
+            put("playbackActive", playbackActive)
         }.toString()
 
         listOfNotNull(discordAcc1, discordAcc2).forEach { wv ->
@@ -870,7 +898,7 @@ class MainActivity : AppCompatActivity() {
                     super.onPageFinished(view, url)
                     retryCounts[tag] = 0
                     injectEngine(view)
-                    pushVcTargetsToTabs()
+                    pushPlaybackConfigToTabs()
                     scheduleAudioPush(force = true)
                     bringMicOverlayToFront()
                 }
