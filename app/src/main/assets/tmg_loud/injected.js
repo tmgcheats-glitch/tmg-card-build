@@ -41,7 +41,7 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 2.0, decay = 2.2) {
+  function createImpulseResponse(ctx, seconds = 1.8, decay = 2.2) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
@@ -89,6 +89,9 @@
     const echoVal = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     const dryVal = state.muted ? 0 : 1.0;
 
+    state.contexts.forEach((c) => {
+      if (c && c.state === "suspended") c.resume().catch(() => {});
+    });
     state.micGainNodes.forEach((n) => { try { n.gain.value = micVal; } catch (_e) {} });
     state.outGainNodes.forEach((n) => { try { n.gain.value = outVal; } catch (_e) {} });
     state.reverbWetNodes.forEach((n) => { try { n.gain.value = revVal; } catch (_e) {} });
@@ -150,7 +153,7 @@
         }
 
         const convolver = ctx.createConvolver();
-        convolver.buffer = createImpulseResponse(ctx, 2.0, 2.2);
+        convolver.buffer = createImpulseResponse(ctx, 1.8, 2.2);
         const revGain = ctx.createGain();
         revGain.gain.value = state.muted || !state.reverbEnabled ? 0 : state.reverbLevel * 500;
 
@@ -195,7 +198,10 @@
 
         if (ctx.state === "suspended") ctx.resume().catch(() => {});
 
-        const tracks = dst.stream.getAudioTracks();
+        const processedTracks = dst.stream.getAudioTracks();
+        const rawAudio = raw.getAudioTracks();
+        rawAudio.forEach((t) => { t.enabled = !state.muted; });
+        const tracks = processedTracks.length ? processedTracks : rawAudio;
         const vTracks = raw.getVideoTracks();
         const out = new MediaStream([...tracks, ...vTracks]);
         out.getTracks = () => [...tracks, ...vTracks];
