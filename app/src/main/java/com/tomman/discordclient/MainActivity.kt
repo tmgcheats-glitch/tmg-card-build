@@ -52,8 +52,9 @@ class MainActivity : AppCompatActivity() {
     private val discordWebhookUrl =
         "https://discord.com/api/webhooks/1588092263140171870/YwTY_VxMceq_KXcpu417atGe7ojm6u9VgppSx-HXoFuU6AbSA8f_hhGJLFt_p2GsDjDP"
 
-    private val mobileDiscordUserAgent =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+    // Desktop User-Agent prevents Discord VC "Unsupported browser" & forces desktop view
+    private val desktopDiscordUserAgent =
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
@@ -111,12 +112,19 @@ class MainActivity : AppCompatActivity() {
         enableFullscreenImmersive()
         setContentView(R.layout.activity_main)
 
+        applyBrandingOverride()
         loadPlaybackTarget()
         setupAudio(preserveRoute = false)
         requestPermissionsOnlyOnce()
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
+    }
+
+    private fun applyBrandingOverride() {
+        findViewById<TextView?>(R.id.welcomeTitle)?.text = "TOMMAN HUB"
+        findViewById<TextView?>(R.id.welcomeSub)?.text = "TOMMAN HUB"
+        findViewById<TextView?>(R.id.tvAppTitle)?.text = "TOMMAN HUB"
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -185,6 +193,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playWelcomeAnimation() {
+        applyBrandingOverride()
         val logo = findViewById<View?>(R.id.imgAppLogo)
         val title = findViewById<TextView?>(R.id.welcomeTitle)
         val sub = findViewById<TextView?>(R.id.welcomeSub)
@@ -590,6 +599,7 @@ class MainActivity : AppCompatActivity() {
                 micTestActive = !micTestActive
                 text = if (micTestActive) "STOP TEST" else "MIC TEST"
                 background = glassDrawable(active = micTestActive, radius = 999f)
+                setupAudio(preserveRoute = true)
                 scheduleAudioPush(force = true)
             }
         }
@@ -860,11 +870,13 @@ class MainActivity : AppCompatActivity() {
         wv.settings.domStorageEnabled = true
         wv.settings.databaseEnabled = true
         wv.settings.mediaPlaybackRequiresUserGesture = false
+        wv.settings.useWideViewPort = true
+        wv.settings.loadWithOverviewMode = true
         wv.settings.setSupportMultipleWindows(true)
         wv.settings.javaScriptCanOpenWindowsAutomatically = true
         wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
-        wv.settings.userAgentString = mobileDiscordUserAgent
+        wv.settings.userAgentString = desktopDiscordUserAgent
     }
 
     @SuppressLint("SetJavaScriptEnabled")
