@@ -124,7 +124,6 @@ class MainActivity : AppCompatActivity() {
     private fun applyBrandingOverride() {
         findViewById<TextView?>(R.id.welcomeTitle)?.text = "TOMMAN HUB"
         findViewById<TextView?>(R.id.welcomeSub)?.text = "TOMMAN HUB"
-        findViewById<TextView?>(R.id.tvAppTitle)?.text = "TOMMAN HUB"
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
