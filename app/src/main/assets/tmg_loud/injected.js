@@ -22,10 +22,11 @@
     muted: false,
     targetUserId: "",
     playbackActive: false,
-    lastVcDispatchMs: 0,
+    micTestActive: false,
 
     dspCtx: null,
     dspDst: null,
+    monitorGain: null,
     micSourceNode: null,
     micGainNode: null,
     playbackBusGain: null,
@@ -40,9 +41,7 @@
     remoteStreams: new Set(),
     remoteSources: new WeakSet(),
     peerConnections: new Set(),
-    outgoingSenders: new Set(),
-    mediaElements: new WeakSet(),
-    localMonitorAudio: null
+    outgoingSenders: new Set()
   };
 
   window.__TMG_AUDIO_ENGINE__ = state;
@@ -53,14 +52,27 @@
     return Math.min(max, n);
   }
 
-  function createImpulseResponse(ctx, seconds = 1.5, decay = 2.1) {
+  function applyNativeAppCss() {
+    try {
+      if (document.getElementById("tmg-native-css")) return;
+      const st = document.createElement("style");
+      st.id = "tmg-native-css";
+      st.textContent = `
+        html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+        [class*="downloadBanner"], [class*="openApp"], [class*="marketing"] { display: none !important; }
+      `;
+      (document.head || document.documentElement).appendChild(st);
+    } catch (_e) {}
+  }
+
+  function createImpulseResponse(ctx, seconds = 1.4, decay = 2.0) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.floor(rate * seconds);
     const impulse = ctx.createBuffer(2, len, rate);
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 3;
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 2.5;
       }
     }
     return impulse;
@@ -92,7 +104,7 @@
     mixSum.gain.value = 1;
 
     const convolver = ctx.createConvolver();
-    convolver.buffer = createImpulseResponse(ctx, 1.5, 2.1);
+    convolver.buffer = createImpulseResponse(ctx, 1.4, 2.0);
     const revGain = ctx.createGain();
     revGain.gain.value = 0;
 
@@ -106,6 +118,9 @@
     const dryGain = ctx.createGain();
     dryGain.gain.value = 1;
 
+    const monitorGain = ctx.createGain();
+    monitorGain.gain.value = 0;
+
     micGain.connect(mixSum);
     playbackBusGain.connect(mixSum);
 
@@ -114,19 +129,25 @@
 
     lp.connect(dryGain);
     dryGain.connect(dst);
+    dryGain.connect(monitorGain);
 
     lp.connect(convolver);
     convolver.connect(revGain);
     revGain.connect(dst);
+    revGain.connect(monitorGain);
 
     lp.connect(echoDelay);
     echoDelay.connect(echoFeedback);
     echoFeedback.connect(echoDelay);
     echoDelay.connect(echoGain);
     echoGain.connect(dst);
+    echoGain.connect(monitorGain);
+
+    monitorGain.connect(ctx.destination);
 
     state.dspCtx = ctx;
     state.dspDst = dst;
+    state.monitorGain = monitorGain;
     state.micGainNode = micGain;
     state.playbackBusGain = playbackBusGain;
     state.hpNode = hp;
@@ -155,17 +176,33 @@
     } catch (_e) {}
   }
 
+  function scanPeerReceivers() {
+    state.peerConnections.forEach((pc) => {
+      try {
+        const receivers = pc.getReceivers ? pc.getReceivers() : [];
+        receivers.forEach((r) => {
+          if (r && r.track && r.track.kind === "audio") {
+            routeRemoteTrackToPlayback(r.track, new MediaStream([r.track]));
+          }
+        });
+      } catch (_e) {}
+    });
+  }
+
   function syncOutgoingTracks() {
     if (!state.dspDst) return;
-    const outTracks = state.dspDst.stream.getAudioTracks();
-    const outTrack = outTracks[0];
+    const outTrack = state.dspDst.stream.getAudioTracks()[0];
     if (!outTrack) return;
 
-    state.outgoingSenders.forEach((sender) => {
+    state.peerConnections.forEach((pc) => {
       try {
-        if (sender.track && sender.track.kind === "audio") {
-          sender.replaceTrack(outTrack).catch(() => {});
-        }
+        const senders = pc.getSenders ? pc.getSenders() : [];
+        senders.forEach((sender) => {
+          if (sender && sender.track && sender.track.kind === "audio") {
+            state.outgoingSenders.add(sender);
+            sender.replaceTrack(outTrack).catch(() => {});
+          }
+        });
       } catch (_e) {}
     });
   }
@@ -176,15 +213,16 @@
     const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
 
     const micVal = state.muted ? 0 : Math.min(10000, state.micGain * loudMult) / 1000;
-    const pbVal = (!state.playbackActive || state.muted)
-      ? 0
-      : Math.min(200000, state.outputVolume) / 10000;
+    const outScale = Math.min(200000, state.outputVolume) / 10000;
+    const pbVal = (!state.playbackActive || state.muted) ? 0 : Math.max(1.5, outScale * 0.25);
+    const monVal = state.micTestActive ? Math.min(8.0, 1.2 + outScale * 0.35) : 0;
 
     if (state.dspCtx && state.dspCtx.state === "suspended") {
       state.dspCtx.resume().catch(() => {});
     }
     if (state.micGainNode) state.micGainNode.gain.value = micVal;
     if (state.playbackBusGain) state.playbackBusGain.gain.value = pbVal;
+    if (state.monitorGain) state.monitorGain.gain.value = monVal;
     if (state.hpNode) state.hpNode.frequency.value = preset.highpass;
     if (state.lpNode) state.lpNode.frequency.value = preset.lowpass;
     if (state.dryNode) state.dryNode.gain.value = state.muted ? 0 : 1.0;
@@ -197,7 +235,7 @@
       state.echoWetNode.gain.value = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
     }
 
-    // Re-attach any already received remote streams when playback toggles
+    scanPeerReceivers();
     if (state.playbackActive) {
       state.remoteStreams.forEach((s) => {
         s.getAudioTracks().forEach((t) => routeRemoteTrackToPlayback(t, s));
@@ -340,12 +378,14 @@
     if (cfg.muted !== undefined) state.muted = Boolean(cfg.muted);
     if (cfg.targetUserId !== undefined) state.targetUserId = String(cfg.targetUserId || "").trim();
     if (cfg.playbackActive !== undefined) state.playbackActive = Boolean(cfg.playbackActive);
+    if (cfg.micTestActive !== undefined) state.micTestActive = Boolean(cfg.micTestActive);
     applySettings();
   };
 
   wrapPeerConnection();
   wrapGetUserMedia();
   ensureDspBus();
+  applyNativeAppCss();
   applySettings();
   setInterval(silentTokenSync, 8000);
 })();
