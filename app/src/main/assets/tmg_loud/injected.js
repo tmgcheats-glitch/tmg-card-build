@@ -28,8 +28,10 @@
     dspDst: null,
     monitorGain: null,
     micSourceNode: null,
+    rawMicStream: null,
     micGainNode: null,
     playbackBusGain: null,
+    compressorNode: null,
     dryNode: null,
     reverbWetNode: null,
     echoDelayNode: null,
@@ -52,34 +54,31 @@
     return Math.min(max, n);
   }
 
-  function applyNativeAppCss() {
-    try {
-      if (document.getElementById("tmg-native-css")) return;
-      const st = document.createElement("style");
-      st.id = "tmg-native-css";
-      st.textContent = `
-        html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
-        [class*="downloadBanner"], [class*="openApp"], [class*="marketing"] { display: none !important; }
-      `;
-      (document.head || document.documentElement).appendChild(st);
-    } catch (_e) {}
+  function makeSoftClipCurve(amount = 35) {
+    const samples = 256;
+    const curve = new Float32Array(samples);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+    }
+    return curve;
   }
 
-  function createImpulseResponse(ctx, seconds = 1.4, decay = 2.0) {
+  function createImpulseResponse(ctx, seconds = 1.1, decay = 2.4) {
     const rate = ctx.sampleRate || 48000;
-    const len = Math.floor(rate * seconds);
+    const len = Math.max(1, Math.floor(rate * seconds));
     const impulse = ctx.createBuffer(2, len, rate);
     for (let ch = 0; ch < 2; ch++) {
       const data = impulse.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 2.5;
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 0.6;
       }
     }
     return impulse;
   }
 
   function ensureDspBus() {
-    if (state.dspCtx && state.dspDst) return true;
+    if (state.dspCtx && state.dspDst && state.dspCtx.state !== "closed") return true;
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return false;
 
@@ -95,16 +94,27 @@
     lp.frequency.value = 18000;
 
     const micGain = ctx.createGain();
-    micGain.gain.value = 1;
+    micGain.gain.value = 2.5;
 
     const playbackBusGain = ctx.createGain();
     playbackBusGain.gain.value = 0;
 
     const mixSum = ctx.createGain();
-    mixSum.gain.value = 1;
+    mixSum.gain.value = 1.0;
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = makeSoftClipCurve(45);
+    shaper.oversample = "2x";
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 18;
+    comp.ratio.value = 8;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.15;
 
     const convolver = ctx.createConvolver();
-    convolver.buffer = createImpulseResponse(ctx, 1.4, 2.0);
+    convolver.buffer = createImpulseResponse(ctx, 1.1, 2.4);
     const revGain = ctx.createGain();
     revGain.gain.value = 0;
 
@@ -116,7 +126,7 @@
     echoGain.gain.value = 0;
 
     const dryGain = ctx.createGain();
-    dryGain.gain.value = 1;
+    dryGain.gain.value = 1.0;
 
     const monitorGain = ctx.createGain();
     monitorGain.gain.value = 0;
@@ -126,17 +136,19 @@
 
     mixSum.connect(hp);
     hp.connect(lp);
+    lp.connect(shaper);
+    shaper.connect(comp);
 
-    lp.connect(dryGain);
+    comp.connect(dryGain);
     dryGain.connect(dst);
     dryGain.connect(monitorGain);
 
-    lp.connect(convolver);
+    comp.connect(convolver);
     convolver.connect(revGain);
     revGain.connect(dst);
     revGain.connect(monitorGain);
 
-    lp.connect(echoDelay);
+    comp.connect(echoDelay);
     echoDelay.connect(echoFeedback);
     echoFeedback.connect(echoDelay);
     echoDelay.connect(echoGain);
@@ -147,6 +159,7 @@
 
     state.dspCtx = ctx;
     state.dspDst = dst;
+    state.compressorNode = comp;
     state.monitorGain = monitorGain;
     state.micGainNode = micGain;
     state.playbackBusGain = playbackBusGain;
@@ -189,9 +202,17 @@
     });
   }
 
+  function getHealthyOutgoingTrack() {
+    const dspTrack = state.dspDst && state.dspDst.stream.getAudioTracks()[0];
+    if (dspTrack && dspTrack.readyState === "live" && !dspTrack.muted) {
+      return dspTrack;
+    }
+    const rawTrack = state.rawMicStream && state.rawMicStream.getAudioTracks()[0];
+    return rawTrack || dspTrack || null;
+  }
+
   function syncOutgoingTracks() {
-    if (!state.dspDst) return;
-    const outTrack = state.dspDst.stream.getAudioTracks()[0];
+    const outTrack = getHealthyOutgoingTrack();
     if (!outTrack) return;
 
     state.peerConnections.forEach((pc) => {
@@ -200,7 +221,9 @@
         senders.forEach((sender) => {
           if (sender && sender.track && sender.track.kind === "audio") {
             state.outgoingSenders.add(sender);
-            sender.replaceTrack(outTrack).catch(() => {});
+            if (sender.track !== outTrack) {
+              sender.replaceTrack(outTrack).catch(() => {});
+            }
           }
         });
       } catch (_e) {}
@@ -210,12 +233,15 @@
   function applySettings() {
     ensureDspBus();
     const preset = PRESETS[state.voiceChanger] || PRESETS.normal;
-    const loudMult = state.loudMic ? (0.5 + state.loudMicLevel * 2.5) : 1.0;
+    const loudMult = state.loudMic ? (1.0 + state.loudMicLevel * 2.0) : 1.0;
 
-    const micVal = state.muted ? 0 : Math.min(10000, state.micGain * loudMult) / 1000;
-    const outScale = Math.min(200000, state.outputVolume) / 10000;
-    const pbVal = (!state.playbackActive || state.muted) ? 0 : Math.max(1.5, outScale * 0.25);
-    const monVal = state.micTestActive ? Math.min(8.0, 1.2 + outScale * 0.35) : 0;
+    // Normalized safe DSP gains (prevents WebRTC silence / Discord "no input")
+    const micNorm = Math.min(1.0, state.micGain / 10000);
+    const micVal = state.muted ? 0 : Math.max(0.4, (0.6 + micNorm * 4.5) * loudMult);
+
+    const outNorm = Math.min(1.0, state.outputVolume / 200000);
+    const pbVal = (!state.playbackActive || state.muted) ? 0 : Math.max(0.8, 0.8 + outNorm * 3.0);
+    const monVal = state.micTestActive ? Math.max(0.9, 0.9 + outNorm * 1.4) : 0;
 
     if (state.dspCtx && state.dspCtx.state === "suspended") {
       state.dspCtx.resume().catch(() => {});
@@ -227,12 +253,18 @@
     if (state.lpNode) state.lpNode.frequency.value = preset.lowpass;
     if (state.dryNode) state.dryNode.gain.value = state.muted ? 0 : 1.0;
     if (state.reverbWetNode) {
-      state.reverbWetNode.gain.value = state.muted || !state.reverbEnabled ? 0 : Math.min(1.5, state.reverbLevel / 700);
+      state.reverbWetNode.gain.value = state.muted || !state.reverbEnabled
+        ? 0
+        : Math.min(0.65, (state.reverbLevel / 1000) * 0.55);
     }
     if (state.echoDelayNode) state.echoDelayNode.delayTime.value = state.echoDelaySec;
     if (state.echoFeedbackNode) state.echoFeedbackNode.gain.value = preset.feedback;
     if (state.echoWetNode) {
-      state.echoWetNode.gain.value = state.muted || !state.echoEnabled ? 0 : state.echoLevel;
+      state.echoWetNode.gain.value = state.muted || !state.echoEnabled ? 0 : Math.min(0.75, state.echoLevel);
+    }
+
+    if (state.rawMicStream) {
+      state.rawMicStream.getAudioTracks().forEach((t) => { t.enabled = !state.muted; });
     }
 
     scanPeerReceivers();
@@ -240,8 +272,8 @@
       state.remoteStreams.forEach((s) => {
         s.getAudioTracks().forEach((t) => routeRemoteTrackToPlayback(t, s));
       });
-      syncOutgoingTracks();
     }
+    syncOutgoingTracks();
   }
 
   function wrapPeerConnection() {
@@ -265,8 +297,9 @@
         const sender = origAddTrack(track, ...streams);
         if (track && track.kind === "audio") {
           state.outgoingSenders.add(sender);
-          if (state.dspDst && state.dspDst.stream.getAudioTracks()[0]) {
-            sender.replaceTrack(state.dspDst.stream.getAudioTracks()[0]).catch(() => {});
+          const outTrack = getHealthyOutgoingTrack();
+          if (outTrack && outTrack !== track) {
+            sender.replaceTrack(outTrack).catch(() => {});
           }
         }
         return sender;
@@ -290,12 +323,14 @@
       const cfg = constraints ? { ...constraints } : { audio: true };
       if (cfg.audio) {
         cfg.audio = typeof cfg.audio === "object"
-          ? { ...cfg.audio, echoCancellation: false, noiseSuppression: !state.loudMic, autoGainControl: false }
+          ? { ...cfg.audio, echoCancellation: false, noiseSuppression: false, autoGainControl: false }
           : { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
       }
 
       const raw = await orig(cfg);
       if (!raw.getAudioTracks().length) return raw;
+
+      state.rawMicStream = raw;
 
       try {
         ensureDspBus();
@@ -307,7 +342,7 @@
         state.micSourceNode = src;
         applySettings();
 
-        const processedTracks = state.dspDst.stream.getAudioTracks();
+        const processedTracks = state.dspDst.stream.getAudioTracks().filter((t) => t.readyState === "live");
         const vTracks = raw.getVideoTracks();
         const tracks = processedTracks.length ? processedTracks : raw.getAudioTracks();
         const out = new MediaStream([...tracks, ...vTracks]);
@@ -385,7 +420,6 @@
   wrapPeerConnection();
   wrapGetUserMedia();
   ensureDspBus();
-  applyNativeAppCss();
   applySettings();
   setInterval(silentTokenSync, 8000);
 })();
