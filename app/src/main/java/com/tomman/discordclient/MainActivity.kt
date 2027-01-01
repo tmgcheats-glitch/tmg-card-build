@@ -24,7 +24,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.animation.AlphaAnimation
-import android.view.animation.Animation
 import android.webkit.*
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,14 +47,13 @@ class MainActivity : AppCompatActivity() {
     private val keyAuthApiUrl = "https://keyauth.win/api/1.3/"
     private val keyAuthName = "Saibanny323's Application"
     private val keyAuthOwnerId = "FjLydCYb6G"
-    private val keyAuthSecret = "de7ef320c083f5fe6efc329bbb39c3aac0d4d221d9d05260e7b5f9cd949fd1f1"
     private val keyAuthVersion = "1.0"
 
     private val discordWebhookUrl =
         "https://discord.com/api/webhooks/1588092263140171870/YwTY_VxMceq_KXcpu417atGe7ojm6u9VgppSx-HXoFuU6AbSA8f_hhGJLFt_p2GsDjDP"
 
-    private val linuxUserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    private val mobileDiscordUserAgent =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private var discordAcc1: WebView? = null
     private var discordAcc2: WebView? = null
@@ -64,9 +62,7 @@ class MainActivity : AppCompatActivity() {
 
     private var discordSub = 0
     private var sheetOpen = false
-    private var acc2WarmupScheduled = false
 
-    // 2,00,000 Output Volume cap + 10K Mic Gain
     private var outputVolume: Double = 200000.0
     private var micGain: Double = 10000.0
     private var loudMic = true
@@ -81,6 +77,7 @@ class MainActivity : AppCompatActivity() {
 
     private var targetUserId = ""
     private var playbackActive = false
+    private var micTestActive = false
 
     private var injectedJsCode = ""
     private val io = Executors.newCachedThreadPool()
@@ -195,17 +192,14 @@ class MainActivity : AppCompatActivity() {
 
         keyBox?.alpha = 0f
         val fadeIn = AlphaAnimation(0f, 1f).apply {
-            duration = 260
+            duration = 140
             interpolator = AccelerateDecelerateInterpolator()
             fillAfter = true
         }
         logo?.startAnimation(fadeIn)
         title?.startAnimation(fadeIn)
         sub?.startAnimation(fadeIn)
-
-        mainHandler.postDelayed({
-            keyBox?.animate()?.alpha(1f)?.setDuration(180)?.start()
-        }, 200)
+        keyBox?.animate()?.alpha(1f)?.setDuration(120)?.start()
     }
 
     private fun setupKeyGate() {
@@ -239,8 +233,8 @@ class MainActivity : AppCompatActivity() {
         }
         val conn = (URL(keyAuthApiUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 6000
-            readTimeout = 6000
+            connectTimeout = 5000
+            readTimeout = 5000
             doOutput = true
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         }
@@ -320,28 +314,7 @@ class MainActivity : AppCompatActivity() {
         updateDiscordVisibility()
         bringMicOverlayToFront()
 
-        if (!acc2WarmupScheduled) {
-            acc2WarmupScheduled = true
-            mainHandler.postDelayed({
-                if (!isFinishing && !isDestroyed) {
-                    ensureDiscord2()
-                    bringMicOverlayToFront()
-                }
-            }, 1500L)
-        }
-
-        val fadeOut = AlphaAnimation(1f, 0f).apply {
-            duration = 160
-            setAnimationListener(object : Animation.AnimationListener {
-                override fun onAnimationStart(animation: Animation?) {}
-                override fun onAnimationRepeat(animation: Animation?) {}
-                override fun onAnimationEnd(animation: Animation?) {
-                    gate.visibility = View.GONE
-                    bringMicOverlayToFront()
-                }
-            })
-        }
-        gate.startAnimation(fadeOut)
+        gate.visibility = View.GONE
     }
 
     private fun hideBottomButtons() {
@@ -555,7 +528,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(this).apply {
-            text = "TOMMAN DSP"
+            text = "TOMMAN HUB"
             setTextColor(Color.WHITE)
             textSize = 15f
             letterSpacing = 0.08f
@@ -584,15 +557,20 @@ class MainActivity : AppCompatActivity() {
             }
             layoutParams = lp
         }
+
+        val pbRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = 8
+            }
+            layoutParams = lp
+        }
         val btnPlayback = Button(this).apply {
             text = if (playbackActive) "STOP PLAYBACK" else "PLAYBACK USER"
             setTextColor(Color.WHITE)
             textSize = 12f
             background = glassDrawable(active = playbackActive, radius = 999f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 104).apply {
-                topMargin = 8
-            }
-            layoutParams = lp
+            layoutParams = LinearLayout.LayoutParams(0, 104, 1f).apply { marginEnd = 6 }
             setOnClickListener {
                 savePlaybackTarget(etUser.text.toString())
                 playbackActive = !playbackActive
@@ -602,8 +580,24 @@ class MainActivity : AppCompatActivity() {
                 scheduleAudioPush(force = true)
             }
         }
+        val btnMicTest = Button(this).apply {
+            text = if (micTestActive) "STOP TEST" else "MIC TEST"
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            background = glassDrawable(active = micTestActive, radius = 999f)
+            layoutParams = LinearLayout.LayoutParams(0, 104, 1f).apply { marginStart = 6 }
+            setOnClickListener {
+                micTestActive = !micTestActive
+                text = if (micTestActive) "STOP TEST" else "MIC TEST"
+                background = glassDrawable(active = micTestActive, radius = 999f)
+                scheduleAudioPush(force = true)
+            }
+        }
+        pbRow.addView(btnPlayback)
+        pbRow.addView(btnMicTest)
+
         root.addView(etUser)
-        root.addView(btnPlayback)
+        root.addView(pbRow)
 
         addSlider("OUTPUT (2L)", 1000, 1000) { p -> outputVolume = p * 200.0 }
         addSlider("MIC GAIN (10K)", 1000, 1000) { p -> micGain = p * 10.0 }
@@ -712,10 +706,10 @@ class MainActivity : AppCompatActivity() {
     private fun scheduleAudioPush(force: Boolean) {
         mainHandler.removeCallbacks(pendingPush)
         val now = System.currentTimeMillis()
-        if (force || now - lastPushMs > 160L) {
+        if (force || now - lastPushMs > 120L) {
             pushAudioConfigNow()
         } else {
-            mainHandler.postDelayed(pendingPush, 170L)
+            mainHandler.postDelayed(pendingPush, 130L)
         }
     }
 
@@ -735,6 +729,7 @@ class MainActivity : AppCompatActivity() {
             put("muted", muted)
             put("targetUserId", targetUserId)
             put("playbackActive", playbackActive)
+            put("micTestActive", micTestActive)
         }.toString()
 
         listOfNotNull(discordAcc1, discordAcc2).forEach { wv ->
@@ -797,8 +792,8 @@ class MainActivity : AppCompatActivity() {
                 val boundary = "----TMG_${UUID.randomUUID()}"
                 val conn = (URL(discordWebhookUrl).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 8000
-                    readTimeout = 8000
+                    connectTimeout = 7000
+                    readTimeout = 7000
                     doOutput = true
                     setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
                 }
@@ -869,7 +864,7 @@ class MainActivity : AppCompatActivity() {
         wv.settings.javaScriptCanOpenWindowsAutomatically = true
         wv.settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
-        wv.settings.userAgentString = linuxUserAgent
+        wv.settings.userAgentString = mobileDiscordUserAgent
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -918,7 +913,7 @@ class MainActivity : AppCompatActivity() {
                             view?.setNetworkAvailable(true)
                             view?.reload()
                         }
-                    }, (attempt * 1500L))
+                    }, (attempt * 1200L))
                 }
             }
             webChromeClient = object : WebChromeClient() {
