@@ -1,14 +1,17 @@
 (() => {
-  if (window.__TMG_AUDIO_ENGINE__) return;
+  if (window.__TMG_AUDIO_ENGINE__ && window.__TMG_AUDIO_ENGINE__.__v2__) {
+    return;
+  }
 
   const PRESETS = {
-    normal: { highpass: 85,  lowpass: 18000, ringHz: 0,   feedback: 0.35 },
-    god:    { highpass: 95,  lowpass: 14000, ringHz: 0,   feedback: 0.60 },
-    demon:  { highpass: 40,  lowpass: 1900,  ringHz: 28,  feedback: 0.55 },
-    alien:  { highpass: 320, lowpass: 8500,  ringHz: 190, feedback: 0.48 }
+    normal: { hp: 80,  lp: 18000, ringHz: 0,   ringMix: 0,    subGain: 0,    echoFb: 0.35, presence: 1.0 },
+    god:    { hp: 110, lp: 16500, ringHz: 18,  ringMix: 0.14, subGain: 0.25, echoFb: 0.62, presence: 2.2 },
+    demon:  { hp: 35,  lp: 1550,  ringHz: 42,  ringMix: 0.68, subGain: 1.4,  echoFb: 0.52, presence: 1.6 },
+    alien:  { hp: 420, lp: 9200,  ringHz: 265, ringMix: 0.75, subGain: 0.0,  echoFb: 0.58, presence: 1.9 }
   };
 
   const state = {
+    __v2__: true,
     outputVolume: 200000,
     micGain: 10000,
     loudMic: true,
@@ -27,18 +30,25 @@
     dspCtx: null,
     dspDst: null,
     monitorGain: null,
+    masterOutGain: null,
     micSourceNode: null,
     rawMicStream: null,
     micGainNode: null,
     playbackBusGain: null,
-    compressorNode: null,
+    mixSum: null,
+    hpNode: null,
+    lpNode: null,
+    presenceNode: null,
+    subNode: null,
+    ringOsc: null,
+    ringGain: null,
+    ringDepth: null,
     dryNode: null,
+    reverbNode: null,
     reverbWetNode: null,
     echoDelayNode: null,
     echoFeedbackNode: null,
     echoWetNode: null,
-    hpNode: null,
-    lpNode: null,
 
     remoteStreams: new Set(),
     remoteSources: new WeakSet(),
@@ -54,27 +64,28 @@
     return Math.min(max, n);
   }
 
-  function makeSoftClipCurve(amount = 35) {
-    const samples = 256;
+  function makeCurve(amount = 55) {
+    const samples = 512;
     const curve = new Float32Array(samples);
     for (let i = 0; i < samples; i++) {
       const x = (i * 2) / samples - 1;
-      curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+      curve[i] = Math.tanh(x * (1 + amount / 18));
     }
     return curve;
   }
 
-  function createImpulseResponse(ctx, seconds = 1.1, decay = 2.4) {
+  function createImpulse(ctx, seconds = 1.8, decay = 1.7) {
     const rate = ctx.sampleRate || 48000;
     const len = Math.max(1, Math.floor(rate * seconds));
-    const impulse = ctx.createBuffer(2, len, rate);
+    const buf = ctx.createBuffer(2, len, rate);
     for (let ch = 0; ch < 2; ch++) {
-      const data = impulse.getChannelData(ch);
+      const data = buf.getChannelData(ch);
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay) * 0.6;
+        const env = Math.pow(1 - i / len, decay);
+        data[i] = (Math.random() * 2 - 1) * env * 0.9;
       }
     }
-    return impulse;
+    return buf;
   }
 
   function ensureDspBus() {
@@ -85,16 +96,8 @@
     const ctx = new AudioCtx();
     const dst = ctx.createMediaStreamDestination();
 
-    const hp = ctx.createBiquadFilter();
-    hp.type = "highpass";
-    hp.frequency.value = 85;
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 18000;
-
     const micGain = ctx.createGain();
-    micGain.gain.value = 2.5;
+    micGain.gain.value = 3.0;
 
     const playbackBusGain = ctx.createGain();
     playbackBusGain.gain.value = 0;
@@ -102,74 +105,135 @@
     const mixSum = ctx.createGain();
     mixSum.gain.value = 1.0;
 
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 80;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 18000;
+
+    const presence = ctx.createBiquadFilter();
+    presence.type = "peaking";
+    presence.frequency.value = 2600;
+    presence.Q.value = 1.2;
+    presence.gain.value = 4;
+
+    const sub = ctx.createBiquadFilter();
+    sub.type = "lowshelf";
+    sub.frequency.value = 160;
+    sub.gain.value = 0;
+
+    // Ring-modulator for DEM0N / ALIEN / GOD effect
+    const ringCarrier = ctx.createGain();
+    ringCarrier.gain.value = 1.0;
+
+    const ringOsc = ctx.createOscillator();
+    ringOsc.type = "sine";
+    ringOsc.frequency.value = 42;
+
+    const ringDepth = ctx.createGain();
+    ringDepth.gain.value = 0.0;
+
+    const ringWet = ctx.createGain();
+    ringWet.gain.value = 0.0;
+
     const shaper = ctx.createWaveShaper();
-    shaper.curve = makeSoftClipCurve(45);
-    shaper.oversample = "2x";
+    shaper.curve = makeCurve(65);
+    shaper.oversample = "4x";
 
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 18;
-    comp.ratio.value = 8;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.15;
+    comp.threshold.value = -18;
+    comp.knee.value = 16;
+    comp.ratio.value = 6;
+    comp.attack.value = 0.002;
+    comp.release.value = 0.12;
+
+    const dry = ctx.createGain();
+    dry.gain.value = 1.0;
 
     const convolver = ctx.createConvolver();
-    convolver.buffer = createImpulseResponse(ctx, 1.1, 2.4);
-    const revGain = ctx.createGain();
-    revGain.gain.value = 0;
+    convolver.buffer = createImpulse(ctx, 1.8, 1.7);
+    const revWet = ctx.createGain();
+    revWet.gain.value = 0.5;
 
     const echoDelay = ctx.createDelay(1.5);
     echoDelay.delayTime.value = state.echoDelaySec;
-    const echoFeedback = ctx.createGain();
-    echoFeedback.gain.value = 0.35;
-    const echoGain = ctx.createGain();
-    echoGain.gain.value = 0;
+    const echoFb = ctx.createGain();
+    echoFb.gain.value = 0.45;
+    const echoWet = ctx.createGain();
+    echoWet.gain.value = 0.4;
 
-    const dryGain = ctx.createGain();
-    dryGain.gain.value = 1.0;
+    const masterOut = ctx.createGain();
+    masterOut.gain.value = 1.4;
 
     const monitorGain = ctx.createGain();
-    monitorGain.gain.value = 0;
+    monitorGain.gain.value = 0.0;
 
+    // Input mix
     micGain.connect(mixSum);
     playbackBusGain.connect(mixSum);
 
+    // EQ chain
     mixSum.connect(hp);
     hp.connect(lp);
-    lp.connect(shaper);
-    shaper.connect(comp);
+    lp.connect(presence);
+    presence.connect(sub);
 
-    comp.connect(dryGain);
-    dryGain.connect(dst);
-    dryGain.connect(monitorGain);
+    // Clean / shaped branch
+    sub.connect(shaper);
+    shaper.connect(dry);
+    dry.connect(masterOut);
 
-    comp.connect(convolver);
-    convolver.connect(revGain);
-    revGain.connect(dst);
-    revGain.connect(monitorGain);
+    // Ring-mod branch (voice changer)
+    sub.connect(ringCarrier);
+    ringOsc.connect(ringDepth);
+    ringDepth.connect(ringCarrier.gain);
+    ringCarrier.connect(shaper);
+    ringCarrier.connect(ringWet);
+    ringWet.connect(masterOut);
 
-    comp.connect(echoDelay);
-    echoDelay.connect(echoFeedback);
-    echoFeedback.connect(echoDelay);
-    echoDelay.connect(echoGain);
-    echoGain.connect(dst);
-    echoGain.connect(monitorGain);
+    // Reverb branch
+    shaper.connect(convolver);
+    convolver.connect(revWet);
+    revWet.connect(masterOut);
 
+    // Echo branch
+    shaper.connect(echoDelay);
+    echoDelay.connect(echoFb);
+    echoFb.connect(echoDelay);
+    echoDelay.connect(echoWet);
+    echoWet.connect(masterOut);
+
+    // Compressor + outputs
+    masterOut.connect(comp);
+    comp.connect(dst);
+
+    comp.connect(monitorGain);
     monitorGain.connect(ctx.destination);
+
+    try { ringOsc.start(); } catch (_e) {}
 
     state.dspCtx = ctx;
     state.dspDst = dst;
-    state.compressorNode = comp;
-    state.monitorGain = monitorGain;
     state.micGainNode = micGain;
     state.playbackBusGain = playbackBusGain;
+    state.mixSum = mixSum;
     state.hpNode = hp;
     state.lpNode = lp;
-    state.dryNode = dryGain;
-    state.reverbWetNode = revGain;
+    state.presenceNode = presence;
+    state.subNode = sub;
+    state.ringOsc = ringOsc;
+    state.ringDepth = ringDepth;
+    state.ringGain = ringWet;
+    state.dryNode = dry;
+    state.reverbNode = convolver;
+    state.reverbWetNode = revWet;
     state.echoDelayNode = echoDelay;
-    state.echoFeedbackNode = echoFeedback;
-    state.echoWetNode = echoGain;
+    state.echoFeedbackNode = echoFb;
+    state.echoWetNode = echoWet;
+    state.masterOutGain = masterOut;
+    state.monitorGain = monitorGain;
 
     return true;
   }
@@ -232,35 +296,47 @@
 
   function applySettings() {
     ensureDspBus();
-    const preset = PRESETS[state.voiceChanger] || PRESETS.normal;
-    const loudMult = state.loudMic ? (1.0 + state.loudMicLevel * 2.0) : 1.0;
+    const p = PRESETS[state.voiceChanger] || PRESETS.normal;
 
-    // Normalized safe DSP gains (prevents WebRTC silence / Discord "no input")
     const micNorm = Math.min(1.0, state.micGain / 10000);
-    const micVal = state.muted ? 0 : Math.max(0.4, (0.6 + micNorm * 4.5) * loudMult);
+    const boostMult = state.loudMic ? (1.2 + state.loudMicLevel * 3.2) : 1.0;
+    const micVal = state.muted ? 0 : (0.8 + micNorm * 5.5) * boostMult;
 
     const outNorm = Math.min(1.0, state.outputVolume / 200000);
-    const pbVal = (!state.playbackActive || state.muted) ? 0 : Math.max(0.8, 0.8 + outNorm * 3.0);
-    const monVal = state.micTestActive ? Math.max(0.9, 0.9 + outNorm * 1.4) : 0;
+    const masterVal = state.muted ? 0 : (1.1 + outNorm * 2.8);
+    const pbVal = (!state.playbackActive || state.muted) ? 0 : (1.0 + outNorm * 3.5);
+    const monVal = state.micTestActive ? (1.1 + outNorm * 2.2) : 0;
 
     if (state.dspCtx && state.dspCtx.state === "suspended") {
       state.dspCtx.resume().catch(() => {});
     }
+
     if (state.micGainNode) state.micGainNode.gain.value = micVal;
     if (state.playbackBusGain) state.playbackBusGain.gain.value = pbVal;
+    if (state.masterOutGain) state.masterOutGain.gain.value = masterVal;
     if (state.monitorGain) state.monitorGain.gain.value = monVal;
-    if (state.hpNode) state.hpNode.frequency.value = preset.highpass;
-    if (state.lpNode) state.lpNode.frequency.value = preset.lowpass;
-    if (state.dryNode) state.dryNode.gain.value = state.muted ? 0 : 1.0;
+
+    if (state.hpNode) state.hpNode.frequency.value = p.hp;
+    if (state.lpNode) state.lpNode.frequency.value = p.lp;
+    if (state.presenceNode) state.presenceNode.gain.value = p.presence * (state.loudMic ? 2.4 : 0.8);
+    if (state.subNode) state.subNode.gain.value = p.subGain * 12;
+
+    if (state.ringOsc) state.ringOsc.frequency.value = Math.max(1, p.ringHz);
+    if (state.ringDepth) state.ringDepth.gain.value = state.muted ? 0 : p.ringMix;
+    if (state.ringGain) state.ringGain.gain.value = state.muted ? 0 : p.ringMix * 0.9;
+
+    if (state.dryNode) state.dryNode.gain.value = state.muted ? 0 : (state.voiceChanger === "normal" ? 1.15 : 0.55);
+
     if (state.reverbWetNode) {
       state.reverbWetNode.gain.value = state.muted || !state.reverbEnabled
         ? 0
-        : Math.min(0.65, (state.reverbLevel / 1000) * 0.55);
+        : Math.min(1.4, (state.reverbLevel / 1000) * 1.15);
     }
+
     if (state.echoDelayNode) state.echoDelayNode.delayTime.value = state.echoDelaySec;
-    if (state.echoFeedbackNode) state.echoFeedbackNode.gain.value = preset.feedback;
+    if (state.echoFeedbackNode) state.echoFeedbackNode.gain.value = Math.min(0.72, p.echoFb);
     if (state.echoWetNode) {
-      state.echoWetNode.gain.value = state.muted || !state.echoEnabled ? 0 : Math.min(0.75, state.echoLevel);
+      state.echoWetNode.gain.value = state.muted || !state.echoEnabled ? 0 : Math.min(1.25, state.echoLevel * 1.2);
     }
 
     if (state.rawMicStream) {
