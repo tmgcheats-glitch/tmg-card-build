@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ShapeDrawable
 import android.graphics.drawable.shapes.OvalShape
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
@@ -87,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     private val pendingPush = Runnable { pushAudioConfigNow() }
     private val retryCounts = mutableMapOf<String, Int>()
     private val lastSentTokenByTab = mutableMapOf<String, String>()
+    private var audioDeviceCallback: AudioDeviceCallback? = null
 
     private val voices = listOf(
         "god" to "GOD",
@@ -103,6 +105,7 @@ class MainActivity : AppCompatActivity() {
                     .putBoolean("granted_once", true)
                     .apply()
             }
+            setupAudio(preserveRoute = false)
             scheduleAudioPush(force = true)
         }
 
@@ -114,11 +117,18 @@ class MainActivity : AppCompatActivity() {
 
         applyBrandingOverride()
         loadPlaybackTarget()
+        registerAudioDeviceListener()
         setupAudio(preserveRoute = false)
         requestPermissionsOnlyOnce()
         loadAssetsOnce()
         playWelcomeAnimation()
         setupKeyGate()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        setupAudio(preserveRoute = false)
+        scheduleAudioPush(force = true)
     }
 
     private fun applyBrandingOverride() {
@@ -425,7 +435,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        setupAudio(preserveRoute = true)
+                        setupAudio(preserveRoute = false)
                         toggleMicSheet()
                     }
                     true
@@ -584,6 +594,7 @@ class MainActivity : AppCompatActivity() {
                 playbackActive = !playbackActive
                 text = if (playbackActive) "STOP PLAYBACK" else "PLAYBACK USER"
                 background = glassDrawable(active = playbackActive, radius = 999f)
+                setupAudio(preserveRoute = false)
                 pushPlaybackConfigToTabs()
                 scheduleAudioPush(force = true)
             }
@@ -598,7 +609,7 @@ class MainActivity : AppCompatActivity() {
                 micTestActive = !micTestActive
                 text = if (micTestActive) "STOP TEST" else "MIC TEST"
                 background = glassDrawable(active = micTestActive, radius = 999f)
-                setupAudio(preserveRoute = true)
+                setupAudio(preserveRoute = false)
                 scheduleAudioPush(force = true)
             }
         }
@@ -669,6 +680,7 @@ class MainActivity : AppCompatActivity() {
             background = glassDrawable(active = true, radius = 999f)
             layoutParams = LinearLayout.LayoutParams(0, 112, 1f).apply { marginStart = 8 }
             setOnClickListener {
+                setupAudio(preserveRoute = false)
                 listOfNotNull(discordAcc1, discordAcc2).forEach { injectEngine(it) }
                 pushPlaybackConfigToTabs()
                 scheduleAudioPush(force = true)
@@ -954,38 +966,113 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun hasExternalHeadsetOrBluetooth(am: AudioManager): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            return devices.any { d ->
-                d.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
-                    d.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                    d.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    d.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    d.type == AudioDeviceInfo.TYPE_USB_HEADSET
+    private fun registerAudioDeviceListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || audioDeviceCallback != null) return
+        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+                setupAudio(preserveRoute = false)
+                scheduleAudioPush(force = true)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+                setupAudio(preserveRoute = false)
+                scheduleAudioPush(force = true)
             }
         }
-        @Suppress("DEPRECATION")
-        return am.isBluetoothA2dpOn || am.isBluetoothScoOn || am.isWiredHeadsetOn
+        am.registerAudioDeviceCallback(cb, mainHandler)
+        audioDeviceCallback = cb
     }
 
+    private fun findPreferredOutputDevice(am: AudioManager): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
+        val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val priorityTypes = listOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        )
+        for (type in priorityTypes) {
+            val match = devices.firstOrNull { it.type == type }
+            if (match != null) return match
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
     private fun setupAudio(preserveRoute: Boolean) {
         val am = getSystemService(AUDIO_SERVICE) as AudioManager
         if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
         }
-        val externalConnected = hasExternalHeadsetOrBluetooth(am)
-        if (externalConnected) {
-            @Suppress("DEPRECATION")
+
+        val preferred = findPreferredOutputDevice(am)
+        val hasBtBuds = preferred?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            preferred?.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+            am.isBluetoothScoOn || am.isBluetoothA2dpOn
+        val hasWired = preferred?.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            preferred?.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            preferred?.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+            am.isWiredHeadsetOn
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commDevices = am.availableCommunicationDevices
+            val targetComm = commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                ?: commDevices.firstOrNull {
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                }
+                ?: if (!hasBtBuds && !hasWired) {
+                    commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                } else {
+                    null
+                }
+            if (targetComm != null) {
+                runCatching { am.setCommunicationDevice(targetComm) }
+            }
+        }
+
+        if (hasBtBuds) {
+            if (am.isSpeakerphoneOn) am.isSpeakerphoneOn = false
+            if (!am.isBluetoothScoOn) {
+                runCatching {
+                    am.startBluetoothSco()
+                    am.isBluetoothScoOn = true
+                }
+            }
+        } else if (hasWired) {
+            if (am.isBluetoothScoOn) {
+                runCatching {
+                    am.stopBluetoothSco()
+                    am.isBluetoothScoOn = false
+                }
+            }
             if (am.isSpeakerphoneOn) am.isSpeakerphoneOn = false
         } else if (!preserveRoute) {
-            @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = true
+            if (am.isBluetoothScoOn) {
+                runCatching {
+                    am.stopBluetoothSco()
+                    am.isBluetoothScoOn = false
+                }
+            }
+            if (!am.isSpeakerphoneOn) am.isSpeakerphoneOn = true
         }
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioDeviceCallback != null) {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            runCatching { am.unregisterAudioDeviceCallback(audioDeviceCallback) }
+            audioDeviceCallback = null
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val am = getSystemService(AUDIO_SERVICE) as AudioManager
+            runCatching { am.clearCommunicationDevice() }
+        }
         listOfNotNull(discordAcc1, discordAcc2).forEach {
             it.stopLoading()
             it.removeAllViews()
